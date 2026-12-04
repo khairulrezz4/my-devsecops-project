@@ -17,6 +17,11 @@ on:
         required: false
         type: string
         default: '7.0'
+      dependency-severity-threshold:
+        description: 'Fail on dependency vulnerabilities at or above: low, moderate, high, or critical'
+        required: false
+        type: string
+        default: high
     secrets:
       gitleaks-license:
         description: Required by Gitleaks for organization-owned repositories
@@ -74,6 +79,105 @@ jobs:
           path: codeql-results
           if-no-files-found: error
           retention-days: 1
+
+  dependencies:
+    name: Dependency scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    env:
+      OSV_IMAGE: ghcr.io/google/osv-scanner-action@sha256:3fa25659351c9a5527b30d73b6f3c2ee0bcac106d6220948211d87379d08f243 # v2.7.1
+      IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_target' }}
+    steps:
+      - name: Validate dependency threshold
+        env:
+          THRESHOLD: ${{ inputs['dependency-severity-threshold'] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$THRESHOLD" in
+            low|moderate|high|critical) ;;
+            *) echo "::error::dependency-severity-threshold must be low, moderate, high, or critical."; exit 1 ;;
+          esac
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out pipeline tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .dso-tooling
+          persist-credentials: false
+
+      - name: Isolate pipeline tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv .dso-tooling "$RUNNER_TEMP/dso"
+
+      - name: Review dependency changes
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: ${{ inputs['dependency-severity-threshold'] }}
+
+      - name: Scan dependencies with OSV-Scanner
+        id: osv
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/osv"
+          mkdir -p "$out"
+          status=0
+          docker run --rm --entrypoint /root/osv-scanner \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$out:/out" -w /src \
+            "$OSV_IMAGE" --format=json --output=/out/results.json -r ./ || status=$?
+          case "$status" in
+            0|1) echo "scanned=true" >> "$GITHUB_OUTPUT" ;;
+            128)
+              echo "::notice::OSV-Scanner found no dependency manifests or lockfiles."
+              echo "scanned=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo "::error::OSV-Scanner failed with exit code $status."; exit 1 ;;
+          esac
+
+      - name: Convert OSV results to SARIF
+        if: steps.osv.outputs.scanned == 'true' && env.IS_PULL_REQUEST != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint /root/osv-reporter \
+            -v "$RUNNER_TEMP/osv:/out" "$OSV_IMAGE" \
+            --new=/out/results.json --output=/out/results.sarif \
+            --gh-annotations=false --fail-on-vuln=false
+
+      - name: Upload OSV results to code scanning
+        if: steps.osv.outputs.scanned == 'true' && env.IS_PULL_REQUEST != 'true'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/osv/results.sarif
+          category: osv-scanner
+
+      - name: Enforce dependency severity gate
+        if: steps.osv.outputs.scanned == 'true'
+        env:
+          THRESHOLD: ${{ inputs['dependency-severity-threshold'] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mode=()
+          if [[ "$IS_PULL_REQUEST" == "true" ]]; then
+            mode=(--report-only)
+          fi
+          python "$RUNNER_TEMP/dso/scripts/dependency_gate.py" "$RUNNER_TEMP/osv/results.json" \
+            --threshold "$THRESHOLD" "${mode[@]}"
 
   ghas-report:
     name: CodeQL report and gate
