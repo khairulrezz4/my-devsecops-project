@@ -1,48 +1,63 @@
 name: DEVSECOPS_WORKFLOW_MAIN
 
 on:
-  pull_request:
-    branches:
-      - main
-      - develop
-      - 'release/**'
-  push:
-    branches:
-      - '**'
-  workflow_dispatch:
-    inputs:
-      deploy-enabled:
-        description: Enable deployment through the protected environment
-        required: true
-        type: boolean
-        default: false
-      deploy-environment:
-        description: Protected GitHub environment name
-        required: true
-        type: string
-      deploy-command:
-        description: Deployment command to run after CI passes
-        required: true
-        type: string
   workflow_call:
     inputs:
+      runtime:
+        description: 'Runtime to set up: python, node, or none'
+        required: true
+        type: string
+      runtime-version:
+        description: Runtime version. Required unless runtime is none
+        required: false
+        type: string
+        default: ''
+      working-directory:
+        description: Directory for install, build, and test commands
+        required: false
+        type: string
+        default: .
+      install-command:
+        description: Dependency installation command
+        required: false
+        type: string
+        default: ''
       build-command:
         description: Project build command
         required: false
         type: string
         default: ''
+      skip-build:
+        description: Explicitly run without a build step
+        required: false
+        type: boolean
+        default: false
       test-command:
         description: Project test command
         required: false
         type: string
         default: ''
+      skip-tests:
+        description: Explicitly run without a test step
+        required: false
+        type: boolean
+        default: false
+      codeql-languages:
+        description: Comma-separated CodeQL languages, or none to skip CodeQL
+        required: true
+        type: string
       codeql-build-mode:
         description: 'CodeQL build mode: none or autobuild'
         required: false
         type: string
         default: none
+      codeql-severity-threshold:
+        description: Fail on findings with this security severity or higher
+        required: false
+        type: string
+        default: '7.0'
       artifact-path:
-        description: Optional build output path
+        description: Optional build output path, relative to the repository root
         required: false
         type: string
         default: ''
@@ -52,7 +67,7 @@ on:
         type: string
         default: build-artifact
       deploy-enabled:
-        description: Enable deployment
+        description: Enable deployment (ignored on pull requests)
         required: false
         type: boolean
         default: false
@@ -61,20 +76,18 @@ on:
         required: false
         type: string
         default: ''
-      deploy-command:
-        description: Deployment command
+      deploy-script:
+        description: Tracked .sh file in the application repository that deploys
         required: false
         type: string
         default: ''
+    secrets:
+      gitleaks-license:
+        description: Required by Gitleaks for organization-owned repositories
+        required: false
 
 permissions:
   contents: read
-  actions: read
-  security-events: write
-
-concurrency:
-  group: devsecops-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   initialization:
@@ -85,53 +98,92 @@ jobs:
       contents: read
     steps:
       - name: Check out source
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
           persist-credentials: false
 
-      - name: Run initialization checks
-        uses: ./.github/actions/initialize-pipeline
+      - name: Check out pipeline tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .dso-tooling
+          persist-credentials: false
 
-  branch-policy:
-    name: Branch Policy Enforcement
-    needs: initialization
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Reject direct pushes to protected branches
-        if: github.event_name == 'push'
-        env:
-          GITHUB_REF: ${{ github.ref }}
+      - name: Isolate pipeline tooling
         shell: bash
         run: |
-          case "$GITHUB_REF" in
-            refs/heads/main|refs/heads/develop|refs/heads/release|refs/heads/release/*)
-              echo "::error::Direct pushes to protected branches are not allowed. Open a pull request."
-              exit 1
-              ;;
-            *)
-              echo "Push policy passed for $GITHUB_REF."
-              ;;
-          esac
+          set -euo pipefail
+          mv .dso-tooling "$RUNNER_TEMP/dso"
+
+      - name: Validate deployment inputs
+        if: inputs['deploy-enabled']
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs['deploy-environment'] }}
+          DEPLOY_SCRIPT: ${{ inputs['deploy-script'] }}
+          ARTIFACT_PATH: ${{ inputs['artifact-path'] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$DEPLOY_ENVIRONMENT" || -z "$DEPLOY_SCRIPT" || -z "$ARTIFACT_PATH" ]]; then
+            echo "::error::deploy-enabled requires deploy-environment, deploy-script, and artifact-path."
+            exit 1
+          fi
+
+      - name: Validate workflow YAML
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t workflow_files < <(git ls-files '.github/*.yml' '.github/*.yaml')
+          if (( ${#workflow_files[@]} == 0 )); then
+            echo "::error::No workflow YAML files were found."
+            exit 1
+          fi
+          ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' "${workflow_files[@]}"
+
+      - name: Validate JSON and immutable references
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: python "$RUNNER_TEMP/dso/scripts/validate_pipeline_references.py"
+
+      - name: Validate pipeline configuration
+        shell: bash
+        run: python "$RUNNER_TEMP/dso/scripts/validate_pipeline_config.py"
 
   ci:
     name: Build Step
-    needs: branch-policy
+    needs: initialization
+    permissions:
+      contents: read
     uses: ./.github/workflows/reusable-ci.yml
     with:
-      build-command: ${{ inputs['build-command'] || '' }}
-      test-command: ${{ inputs['test-command'] || '' }}
-      artifact-path: ${{ inputs['artifact-path'] || '' }}
-      artifact-name: ${{ inputs['artifact-name'] || 'build-artifact' }}
+      runtime: ${{ inputs['runtime'] }}
+      runtime-version: ${{ inputs['runtime-version'] }}
+      working-directory: ${{ inputs['working-directory'] }}
+      install-command: ${{ inputs['install-command'] }}
+      build-command: ${{ inputs['build-command'] }}
+      skip-build: ${{ inputs['skip-build'] }}
+      test-command: ${{ inputs['test-command'] }}
+      skip-tests: ${{ inputs['skip-tests'] }}
+      artifact-path: ${{ inputs['artifact-path'] }}
+      artifact-name: ${{ inputs['artifact-name'] }}
 
   security:
     name: Security Scanning
-    needs: branch-policy
+    needs: initialization
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      security-events: write
     uses: ./.github/workflows/reusable-security.yml
     with:
-      codeql-languages: python
-      codeql-build-mode: ${{ inputs['codeql-build-mode'] || 'none' }}
+      codeql-languages: ${{ inputs['codeql-languages'] }}
+      codeql-build-mode: ${{ inputs['codeql-build-mode'] }}
+      codeql-severity-threshold: ${{ inputs['codeql-severity-threshold'] }}
+    secrets:
+      gitleaks-license: ${{ secrets['gitleaks-license'] }}
 
   cd:
     name: Deployment Step
@@ -139,12 +191,16 @@ jobs:
       - ci
       - security
     if: >-
-      (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') &&
-      inputs['deploy-enabled'] == true &&
-      inputs['deploy-environment'] != '' &&
-      inputs['deploy-command'] != ''
+      inputs['deploy-enabled'] &&
+      github.event_name != 'pull_request' &&
+      github.event_name != 'pull_request_target'
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     uses: ./.github/workflows/reusable-cd.yml
     with:
-      artifact-name: ${{ inputs['artifact-name'] || 'build-artifact' }}
-      deploy-command: ${{ inputs['deploy-command'] }}
+      artifact-name: ${{ inputs['artifact-name'] }}
+      artifact-sha256: ${{ needs.ci.outputs['artifact-sha256'] }}
+      deploy-script: ${{ inputs['deploy-script'] }}
       deploy-environment: ${{ inputs['deploy-environment'] }}

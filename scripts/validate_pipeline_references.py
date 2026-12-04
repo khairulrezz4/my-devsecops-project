@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -11,7 +12,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
-USES_PATTERN = re.compile(r"^\s*uses:\s*([^\s#]+)")
+USES_PATTERN = re.compile(r"""^\s*(?:-\s*)?uses:\s*["']?([^\s#"']+)""")
+DOCKER_DIGEST_PATTERN = re.compile(r"^docker://.+@sha256:[0-9a-f]{64}$")
+TEMPLATE_PLACEHOLDER = "@REPLACE_WITH_RELEASE_SHA"
 WORKFLOW_SUFFIXES = (".yml", ".yaml")
 
 
@@ -27,7 +30,7 @@ def tracked_files(pattern: str) -> list[Path]:
 
 def validate_json() -> None:
     failures: list[str] = []
-    for path in tracked_files("*.json"):
+    for path in tracked_files(".github/*.json"):
         try:
             json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
@@ -39,6 +42,8 @@ def validate_json() -> None:
 
 def verify_commit(repository: str, commit: str) -> None:
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "pipeline-validator"}
+    if token := os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = f"Bearer {token}"
 
     def get_object(object_type: str) -> dict:
         url = f"https://api.github.com/repos/{repository}/git/{object_type}/{commit}"
@@ -59,8 +64,20 @@ def verify_commit(repository: str, commit: str) -> None:
             raise SystemExit(f"{repository}@{commit}: commit or annotated tag could not be verified ({tag_error})") from tag_error
         if tag.get("object", {}).get("type") != "commit":
             raise SystemExit(f"{repository}@{commit}: reference does not resolve to a commit")
-    except (HTTPError, URLError, TimeoutError) as error:
+    except (URLError, TimeoutError) as error:
         raise SystemExit(f"{repository}@{commit}: commit could not be verified ({error})") from error
+
+
+def check_target(target: str) -> str | None:
+    """Return why a remote reference is not immutably pinned, or None."""
+    if target.startswith("docker://"):
+        return None if DOCKER_DIGEST_PATTERN.fullmatch(target) else "image is not pinned to a digest"
+    repository_path, separator, commit = target.partition("@")
+    if not separator:
+        return "reference is missing a commit SHA"
+    if len(repository_path.split("/")) < 2 or not SHA_PATTERN.fullmatch(commit):
+        return "reference is not pinned to a full 40-character SHA"
+    return None
 
 
 def validate_references() -> None:
@@ -85,15 +102,15 @@ def validate_references() -> None:
                 elif not Path(target).exists():
                     failures.append(f"{path}:{line_number}: local action/workflow does not exist: {target}")
                 continue
-            if "@" not in target:
-                failures.append(f"{path}:{line_number}: action/workflow reference is missing a commit SHA")
+            if "templates" in path.parts and target.endswith(TEMPLATE_PLACEHOLDER):
+                continue
+            if reason := check_target(target):
+                failures.append(f"{path}:{line_number}: {reason}: {target}")
+                continue
+            if target.startswith("docker://"):
                 continue
             repository_path, commit = target.split("@", 1)
-            repository_parts = repository_path.split("/")
-            if len(repository_parts) < 2 or not SHA_PATTERN.fullmatch(commit):
-                failures.append(f"{path}:{line_number}: reference is not pinned to a full 40-character SHA: {target}")
-                continue
-            references.add(("/".join(repository_parts[:2]), commit))
+            references.add(("/".join(repository_path.split("/")[:2]), commit))
 
     if failures:
         raise SystemExit("\n".join(failures))

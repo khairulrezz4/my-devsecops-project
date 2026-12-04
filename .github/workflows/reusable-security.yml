@@ -4,89 +4,111 @@ on:
   workflow_call:
     inputs:
       codeql-languages:
-        description: Comma-separated CodeQL languages
-        required: false
+        description: Comma-separated CodeQL languages, or none to skip CodeQL
+        required: true
         type: string
-        default: ''
       codeql-build-mode:
         description: 'CodeQL build mode: none or autobuild'
         required: false
         type: string
         default: none
+      codeql-severity-threshold:
+        description: Fail on findings with this security severity or higher
+        required: false
+        type: string
+        default: '7.0'
+    secrets:
+      gitleaks-license:
+        description: Required by Gitleaks for organization-owned repositories
+        required: false
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   security:
     name: Security
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      security-events: write
     steps:
       - name: Check out source
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Scan repository for secrets
-        uses: gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc # v2
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GITLEAKS_LICENSE: ${{ secrets['gitleaks-license'] }}
+          GITLEAKS_ENABLE_COMMENTS: 'false'
 
       - name: Initialize CodeQL
-        if: inputs['codeql-languages'] != ''
-        uses: github/codeql-action/init@5c8ea125689a2c5ae2672d1d914ac4bcd95d1b4b # v3
+        if: inputs['codeql-languages'] != 'none'
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ inputs['codeql-languages'] }}
           build-mode: ${{ inputs['codeql-build-mode'] }}
 
       - name: Autobuild CodeQL targets
-        if: inputs['codeql-languages'] != '' && inputs['codeql-build-mode'] == 'autobuild'
-        uses: github/codeql-action/autobuild@5c8ea125689a2c5ae2672d1d914ac4bcd95d1b4b # v3
+        if: inputs['codeql-languages'] != 'none' && inputs['codeql-build-mode'] == 'autobuild'
+        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
       - name: Analyze with CodeQL
-        if: inputs['codeql-languages'] != ''
-        uses: github/codeql-action/analyze@5c8ea125689a2c5ae2672d1d914ac4bcd95d1b4b # v3
+        if: inputs['codeql-languages'] != 'none'
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           output: codeql-results
 
       - name: Upload CodeQL SARIF results
-        if: inputs['codeql-languages'] != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs['codeql-languages'] != 'none'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: codeql-sarif
           path: codeql-results
           if-no-files-found: error
 
   ghas-report:
-    name: Generate GHAS result
+    name: CodeQL report and gate
     needs: security
-    if: inputs['codeql-languages'] != ''
+    if: inputs['codeql-languages'] != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
-      - name: Check out source
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Check out pipeline tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           persist-credentials: false
 
       - name: Download CodeQL SARIF results
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: codeql-sarif
-          path: codeql-results
+          path: ${{ runner.temp }}/codeql-results
 
       - name: Generate CodeQL HTML and PDF report
         shell: bash
-        run: python scripts/codeql_report.py codeql-results codeql-report
+        run: python scripts/codeql_report.py "$RUNNER_TEMP/codeql-results" codeql-report
 
       - name: Upload GHAS result report
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ghas-report
           path: codeql-report
           if-no-files-found: error
+
+      - name: Enforce CodeQL severity gate
+        env:
+          THRESHOLD: ${{ inputs['codeql-severity-threshold'] }}
+        shell: bash
+        run: python scripts/codeql_gate.py "$RUNNER_TEMP/codeql-results" --threshold "$THRESHOLD"

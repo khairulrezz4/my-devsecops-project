@@ -4,8 +4,9 @@
 # .github/pipeline/build-list.json
 # .github/pipeline/deployment-targets.json
 #
-# Update the immutable ref below only after reviewing a released version of
-# the central DevSecOps workflow.
+# Replace REPLACE_WITH_RELEASE_SHA with the full commit SHA of a reviewed
+# release of the central workflow. The placeholder does not run.
+# Add a branch ruleset requiring pull requests to protected branches.
 name: Application DevSecOps Pipeline
 
 on:
@@ -21,23 +22,30 @@ on:
 
 permissions:
   contents: read
-  actions: read
-  security-events: write
 
 concurrency:
   group: dso-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   devsecops:
     name: Run central DevSecOps workflow
-    uses: khairulrezz4/my-devsecops-project/.github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml@fe091573ac004c4d15a24308521fef7e0b2102dc # feature/ci-cd-workflow-template
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      pull-requests: read
+      security-events: write
+    uses: khairulrezz4/my-devsecops-project/.github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml@REPLACE_WITH_RELEASE_SHA
     with:
-      build-command: ''
-      test-command: ''
-      artifact-path: ''
-      artifact-name: build-artifact
+      runtime: node
+      runtime-version: '22'
+      install-command: npm ci
+      build-command: npm run build
+      test-command: npm test
+      artifact-path: dist
+      artifact-name: web-dist
+      codeql-languages: javascript-typescript
       deploy-enabled: false
       deploy-environment: ''
-      deploy-command: ''
-      codeql-build-mode: none
+      deploy-script: ''
