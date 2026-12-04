@@ -73,6 +73,7 @@ jobs:
           name: codeql-sarif
           path: codeql-results
           if-no-files-found: error
+          retention-days: 1
 
   ghas-report:
     name: CodeQL report and gate
@@ -106,6 +107,7 @@ jobs:
           name: ghas-report
           path: codeql-report
           if-no-files-found: error
+          retention-days: 1
 
       - name: Enforce CodeQL severity gate
         env:

@@ -3,6 +3,17 @@
 Every change to this repository adds an entry at the top, with the date, time in
 MYT (UTC+8), a title, and a bulleted description.
 
+## 2026-12-05 00:07 MYT - Add deploy branch guard and weekly schedule
+
+- Added orchestrator input `deploy-branches` (exact refs, default
+  `refs/heads/main`); `initialization` outputs `deploy-allowed` and `cd`
+  needs it, so other refs skip deployment with a notice.
+- `cd` never runs on `schedule` events.
+- Caller template runs weekly (`0 3 * * 1`) and passes `deploy-branches`.
+- `codeql-sarif` and `ghas-report` artifacts keep 1 day, as they are public on
+  public repositories.
+- No permission changes. Mapping guide sections 2, 3, 5, 6, and 8 updated.
+
 ## 2026-12-04 23:45 MYT - Simplify DevSecOps architecture diagram
 
 - Reduced the diagram to stages and their order.
