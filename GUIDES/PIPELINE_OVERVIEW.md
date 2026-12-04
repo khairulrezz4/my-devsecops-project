@@ -11,9 +11,9 @@ maintained CI, security, and CD workflows.
 ```mermaid
 flowchart TD
     APP[Application repository] --> MAIN[DEVSECOPS_WORKFLOW_MAIN.yml]
-    MAIN --> POLICY[branch-policy]
-    POLICY --> CI[reusable-ci.yml]
-    POLICY --> SEC[reusable-security.yml]
+    MAIN --> INIT[initialization]
+    INIT --> CI[reusable-ci.yml]
+    INIT --> SEC[reusable-security.yml]
     CI --> CONFIG[Validate pipeline JSON]
     CONFIG --> BUILD[Build and test]
     BUILD --> ARTIFACT[Build artifact]
@@ -38,18 +38,18 @@ Application repository
   v
 DEVSECOPS_WORKFLOW_MAIN.yml
   |
-  +--> branch-policy
-  |      Reject direct pushes to protected branches
+  +--> initialization
+  |      Validate YAML, JSON, and pinned references
   |
   +--> reusable-ci.yml
   |      Checkout without persisted credentials
   |      Validate .github/pipeline/*.json
   |      Build and test
-  |      Upload the reviewed build artifact
+  |      Upload the package and record its SHA-256
   |
   +--> reusable-security.yml
   |      Gitleaks secret scan
-  |      CodeQL static analysis
+  |      CodeQL static analysis and severity gate
   |
   +--> reusable-cd.yml
          Runs only when explicitly enabled
@@ -61,17 +61,10 @@ DEVSECOPS_WORKFLOW_MAIN.yml
 
 ```mermaid
 flowchart LR
-    EVENT{Workflow event} --> PR[Pull request]
-    EVENT --> PUSH[Push]
-    EVENT --> MANUAL[Manual dispatch]
-    PR --> CHECKS[CI and security checks]
-    PUSH --> POLICY{Protected branch?}
-    POLICY -->|main, develop, release*| REJECT[Reject direct push]
-    POLICY -->|feature/*, hotfix/*, other| CHECKS
-    MANUAL --> CHECKS
+    EVENT{Workflow event} --> CHECKS[CI and security checks]
     CHECKS --> RESULT{Checks pass?}
     RESULT -->|No| STOP[Stop]
-    RESULT -->|Yes| DEPLOYQ{Deployment enabled?}
+    RESULT -->|Yes| DEPLOYQ{Enabled and not a pull request?}
     DEPLOYQ -->|No| DONE[CI complete]
     DEPLOYQ -->|Yes| APPROVAL[Protected environment approval]
     APPROVAL -->|Approved| RELEASE[Deploy]
@@ -82,13 +75,11 @@ flowchart LR
 
 | Event | CI | Security | CD |
 | --- | --- | --- | --- |
-| Pull request to `main`, `develop`, or `release/*` | Yes | Yes | No |
-| Push to any branch | Yes | Yes | No |
-| Manual dispatch | Yes | Yes | Only when enabled |
+| Pull request | Yes | Yes | No |
+| Push or manual dispatch | Yes | Yes | Only when enabled |
 
-The repository ruleset is the authoritative control that blocks direct pushes
-to `main`, `develop`, `release`, and `release/*`. The workflow branch-policy
-job is a fail-closed detection backstop.
+The caller template defines the triggers. A repository ruleset is the only
+control that blocks direct pushes to protected branches.
 
 ## Application setup
 
@@ -105,14 +96,18 @@ commit SHA. Configure the build inputs for the application stack:
 
 ```yaml
 with:
+  runtime: node
+  runtime-version: '22'
+  install-command: npm ci
+  codeql-languages: javascript-typescript
   build-command: npm run build
   test-command: npm test
   artifact-path: dist
   artifact-name: web-dist
 ```
 
-For Python applications, use the Python composite action or provide a reviewed
-test command. Do not place credentials, access tokens, passwords, or private
+For Python applications, set `runtime: python` and provide a reviewed test
+command. Do not place credentials, access tokens, passwords, or private
 keys in either JSON file.
 
 ## Configuration responsibilities

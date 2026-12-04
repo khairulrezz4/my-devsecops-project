@@ -7,7 +7,6 @@ in `.github/pipeline/`:
 
 ```text
 .github/
-  actions/                 # Repeated local composite actions
   templates/
     pipeline_dso.yaml      # Application caller template
   pipeline/
@@ -18,7 +17,7 @@ in `.github/pipeline/`:
 
 Application repositories copy `.github/templates/pipeline_dso.yaml` and the
 two JSON files.
-They call `DEVSECOPS_WORKFLOW_MAIN.yml`, which coordinates branch policy, CI,
+They call `DEVSECOPS_WORKFLOW_MAIN.yml`, which coordinates initialization, CI,
 security checks, and optional CD.
 
 ## Updating the central workflow
@@ -40,5 +39,5 @@ or execute it. Do not place credentials in JSON configuration. Deployment must
 use a protected GitHub environment, scoped credentials, and explicit approval.
 
 The repository ruleset prevents direct pushes to `main`, `develop`, and
-`release*`. The workflow branch-policy job is a detection backstop, not a
-replacement for the ruleset.
+`release*`. The workflow does not check this, so every application
+repository needs its own ruleset.

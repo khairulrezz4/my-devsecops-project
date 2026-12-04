@@ -16,21 +16,30 @@ def load_results(source: Path) -> list[dict[str, Any]]:
         document = json.loads(sarif_path.read_text(encoding="utf-8"))
         for run in document.get("runs", []):
             tool = run.get("tool", {}).get("driver", {}).get("name", "CodeQL")
+            components = [
+                run.get("tool", {}).get("driver", {}),
+                *run.get("tool", {}).get("extensions", []),
+            ]
             rules = {
                 rule.get("id"): rule
-                for rule in run.get("tool", {}).get("driver", {}).get("rules", [])
+                for component in components
+                for rule in component.get("rules", [])
             }
             for result in run.get("results", []):
-                rule_id = result.get("ruleId", "unknown")
+                rule_id = result.get("ruleId") or result.get("rule", {}).get("id", "unknown")
                 location = (result.get("locations") or [{}])[0].get("physicalLocation", {})
                 artifact = location.get("artifactLocation", {}).get("uri", "unknown")
                 line = location.get("region", {}).get("startLine", "?")
                 rule = rules.get(rule_id, {})
+                severity = rule.get("properties", {}).get("security-severity")
                 results.append(
                     {
                         "tool": tool,
                         "rule": rule_id,
-                        "level": result.get("level", "warning"),
+                        "level": result.get("level")
+                        or rule.get("defaultConfiguration", {}).get("level", "warning"),
+                        "severity": None if severity is None else float(severity),
+                        "suppressed": bool(result.get("suppressions")),
                         "message": result.get("message", {}).get("text", "No message"),
                         "location": f"{artifact}:{line}",
                         "help": result.get("helpUri") or rule.get("helpUri", ""),
@@ -55,7 +64,7 @@ def write_html(results: list[dict[str, Any]], destination: Path) -> None:
                 message=html.escape(item["message"]),
                 link=(
                     f'<a href="{html.escape(item["help"], quote=True)}">Guidance</a>'
-                    if item["help"]
+                    if item["help"].startswith("https://")
                     else "-"
                 ),
             )

@@ -3,18 +3,47 @@ name: Reusable CI
 on:
   workflow_call:
     inputs:
+      runtime:
+        description: 'Runtime to set up: python, node, or none'
+        required: true
+        type: string
+      runtime-version:
+        description: Runtime version. Required unless runtime is none
+        required: false
+        type: string
+        default: ''
+      working-directory:
+        description: Directory for install, build, and test commands
+        required: false
+        type: string
+        default: .
+      install-command:
+        description: Dependency installation command
+        required: false
+        type: string
+        default: ''
       build-command:
         description: Project build command
         required: false
         type: string
         default: ''
+      skip-build:
+        description: Explicitly run without a build step
+        required: false
+        type: boolean
+        default: false
       test-command:
         description: Project test command
         required: false
         type: string
         default: ''
+      skip-tests:
+        description: Explicitly run without a test step
+        required: false
+        type: boolean
+        default: false
       artifact-path:
-        description: Optional build output path
+        description: Optional build output path, relative to the repository root
         required: false
         type: string
         default: ''
@@ -23,6 +52,10 @@ on:
         required: false
         type: string
         default: build-artifact
+    outputs:
+      artifact-sha256:
+        description: SHA-256 of the uploaded package
+        value: ${{ jobs.ci.outputs['artifact-sha256'] }}
 
 permissions:
   contents: read
@@ -32,42 +65,99 @@ jobs:
     name: Build Step
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      artifact-sha256: ${{ steps.package.outputs.sha256 }}
     steps:
+      - name: Validate inputs
+        env:
+          RUNTIME: ${{ inputs['runtime'] }}
+          RUNTIME_VERSION: ${{ inputs['runtime-version'] }}
+          BUILD_COMMAND: ${{ inputs['build-command'] }}
+          SKIP_BUILD: ${{ inputs['skip-build'] }}
+          TEST_COMMAND: ${{ inputs['test-command'] }}
+          SKIP_TESTS: ${{ inputs['skip-tests'] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          case "$RUNTIME" in
+            python|node) [[ -n "$RUNTIME_VERSION" ]] || fail "runtime-version is required for $RUNTIME." ;;
+            none) ;;
+            *) fail "runtime must be python, node, or none." ;;
+          esac
+          [[ -n "$BUILD_COMMAND" || "$SKIP_BUILD" == "true" ]] || fail "Set build-command or skip-build: true."
+          [[ -n "$TEST_COMMAND" || "$SKIP_TESTS" == "true" ]] || fail "Set test-command or skip-tests: true."
+
       - name: Check out source
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Validate pipeline configuration
-        uses: khairulrezz4/my-devsecops-project/.github/actions/validate-pipeline-config@35d552e0af556aee41597e824bc460e48de57a2f # feature/ci-cd-workflow-template
+      - name: Set up Python
+        if: inputs['runtime'] == 'python'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs['runtime-version'] }}
+
+      - name: Set up Node.js
+        if: inputs['runtime'] == 'node'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs['runtime-version'] }}
+          package-manager-cache: false
+
+      - name: Install dependencies
+        if: inputs['install-command'] != ''
+        env:
+          COMMAND: ${{ inputs['install-command'] }}
+        working-directory: ${{ inputs['working-directory'] }}
+        shell: bash
+        run: bash -euo pipefail -c "$COMMAND"
 
       - name: Run build command
-        if: inputs['build-command'] != ''
+        if: inputs['build-command'] != '' && !inputs['skip-build']
+        env:
+          COMMAND: ${{ inputs['build-command'] }}
+        working-directory: ${{ inputs['working-directory'] }}
         shell: bash
-        run: ${{ inputs['build-command'] }}
+        run: bash -euo pipefail -c "$COMMAND"
 
       - name: Run test command
-        if: inputs['test-command'] != ''
+        if: inputs['test-command'] != '' && !inputs['skip-tests']
+        env:
+          COMMAND: ${{ inputs['test-command'] }}
+        working-directory: ${{ inputs['working-directory'] }}
         shell: bash
-        run: ${{ inputs['test-command'] }}
+        run: bash -euo pipefail -c "$COMMAND"
 
-      - name: Verify build package
+      - name: Package build output
+        id: package
         if: inputs['artifact-path'] != ''
         env:
           ARTIFACT_PATH: ${{ inputs['artifact-path'] }}
         shell: bash
         run: |
-          if [[ ! -e "$ARTIFACT_PATH" ]]; then
-            echo "::error::Build package does not exist: $ARTIFACT_PATH"
+          set -euo pipefail
+          package="$RUNNER_TEMP/package.tar.gz"
+          if [[ -d "$ARTIFACT_PATH" && -n "$(find "$ARTIFACT_PATH" -type f -print -quit)" ]]; then
+            tar -czf "$package" -C "$ARTIFACT_PATH" .
+          elif [[ -f "$ARTIFACT_PATH" ]]; then
+            tar -czf "$package" -C "$(dirname -- "$ARTIFACT_PATH")" -- "$(basename -- "$ARTIFACT_PATH")"
+          else
+            echo "::error::Build package is missing or empty: $ARTIFACT_PATH"
             exit 1
           fi
+          digest="$(sha256sum "$package")"
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Upload build package to GitHub artifact storage
         if: inputs['artifact-path'] != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs['artifact-name'] }}
-          path: ${{ inputs['artifact-path'] }}
+          path: ${{ runner.temp }}/package.tar.gz
           if-no-files-found: error
           retention-days: 7
-          compression-level: 6
+          compression-level: 0

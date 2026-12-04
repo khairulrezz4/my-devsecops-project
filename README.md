@@ -14,65 +14,48 @@ Reference guides are in `GUIDES/`:
 
 `DEVSECOPS_WORKFLOW_MAIN.yml` orchestrates the reusable workflows:
 
-- `reusable-ci.yml` runs build and test commands and optionally uploads an
-  artifact.
-- `reusable-cd.yml` downloads the artifact and deploys through a protected
-  GitHub environment.
-- `.github/templates/pipeline_dso.yaml` is a caller template for application
-  repositories. Copy it into the application repository's `.github/workflows`
-  directory.
-- `.github/pipeline/build-list.json` defines the build/test commands and
-  artifact paths.
-- `.github/pipeline/deployment-targets.json` defines environments, branch
-  patterns, and deploy targets.
-- `.github/actions/validate-pipeline-config` validates both configuration
-  files.
-- `.github/actions/initialize-pipeline` performs fail-fast workflow, JSON, and
-  immutable-reference checks.
-- `.github/actions/node-build` standardizes Node.js installation and builds.
-- `.github/actions/python-test` standardizes Python dependency installation and
-  tests.
+- `reusable-ci.yml` sets up the runtime, builds, tests, and optionally
+  packages and uploads an artifact.
+- `reusable-security.yml` runs Gitleaks, CodeQL, and the CodeQL severity gate.
+- `reusable-cd.yml` verifies the package SHA-256 and runs a tracked deploy
+  script through a protected GitHub environment.
+- `ci.yml` is this repository's self-test.
+- `.github/templates/pipeline_dso.yaml` is the caller template.
 
-For an application repository, populate `.github/pipeline/build-list.json`.
-The reusable CI workflow validates this file and
-`.github/pipeline/deployment-targets.json` before running project commands.
-When `artifact-path` is provided, CI verifies the tested build output and
-uploads it to GitHub artifact storage. Deployment downloads that package,
-verifies it is non-empty, and exposes it as `ARTIFACT_PATH` to the deploy
-command.
-The caller template currently demonstrates a Node application:
+## Using the template
 
-```json
-{
-  "version": 1,
-  "buildCommand": "npm run build",
-  "testCommand": "npm test",
-  "artifacts": [
-    {
-      "name": "web-dist",
-      "path": "dist"
-    }
-  ]
-}
-```
+1. Copy `.github/templates/pipeline_dso.yaml` to the application repository's
+   `.github/workflows/` directory.
+2. Copy both JSON files from `.github/pipeline/`.
+3. Replace `REPLACE_WITH_RELEASE_SHA` with a reviewed release commit SHA.
+4. Set `runtime`, `runtime-version`, the commands, and `codeql-languages`.
+   Use `skip-build`, `skip-tests`, or `codeql-languages: none` to opt out.
+5. Pin the application's own actions to full commit SHAs. The pipeline rejects
+   floating references.
+6. Add a branch ruleset requiring pull requests on protected branches. The
+   pipeline does not block direct pushes.
+7. For organization repositories, pass the `gitleaks-license` secret.
 
-Then populate `.github/pipeline/deployment-targets.json` with the provider and
-destination.
-Keep credentials in GitHub Secrets or OIDC-based environment configuration,
-never in these files. The current workflow template does not execute commands
-from JSON automatically; commands must be reviewed and passed explicitly as
-workflow inputs.
+The caller job must grant `actions: read`, `contents: read`, `id-token: write`,
+`pull-requests: read`, and `security-events: write`. CodeQL on a private
+repository also needs a GitHub code security license.
 
-The application template calls the central workflow at:
-`khairulrezz4/my-devsecops-project/.github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml`.
-Pin `@develop` to a reviewed release commit before production use.
+The JSON files are schema-checked only. Nothing executes or enforces their
+contents, including `requiresApproval`.
 
-The pipeline runs on all branch pushes so `feature/*` and `hotfix/*` branches
-can use CI. Its branch-policy job fails closed if a direct push to `main`,
-`develop`, or `release*` is ever received; repository rulesets remain the
-primary server-side enforcement.
+## Deployment
+
+Create the GitHub environment with required reviewers and allowed branches
+**before** setting `deploy-enabled: true`. GitHub creates a missing environment
+without any protection.
+
+`deploy-script` names a tracked `.sh` file. It receives `ARTIFACT_PATH` and
+should obtain cloud credentials through OIDC. Deployment never runs for pull
+requests.
+
+Keep credentials out of the JSON files.
 
 The Python pipeline POC is in `POC/python`. Its test caller is
-`test/workflows/python-poc.yml`; it builds `app.py`, runs the unit test, and
+`.github/workflows/ci.yml`; it builds `app.py`, runs the unit test, and
 uploads `POC/python/dist` as the `python-poc` artifact. Deployment is disabled
-for this POC. The reusable caller template remains generic.
+for this POC.
