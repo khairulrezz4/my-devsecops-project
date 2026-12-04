@@ -3,6 +3,16 @@
 Every change to this repository adds an entry at the top, with the date, time in
 MYT (UTC+8), a title, and a bulleted description.
 
+## 2026-12-05 00:24 MYT - Simplify mapping guide diagrams
+
+- Replaced the operational flowchart in `MAPPING-GUIDE.md` with a short deploy
+  decision diagram; manual gaps stay in the stage table and section 8.
+- Cut the call chain to caller, orchestrator, and jobs; script owners stay in
+  the section 1 file map.
+- Removed the data flow, detailed flow, and artifact sequence diagrams; the
+  input, stage, and artifact sections already state the same facts.
+- All remaining diagrams are vertical (`flowchart TD`).
+
 ## 2026-12-05 00:17 MYT - Add dependency scanning and gate
 
 - Added job `dependencies` to `reusable-security.yml`: dependency review on

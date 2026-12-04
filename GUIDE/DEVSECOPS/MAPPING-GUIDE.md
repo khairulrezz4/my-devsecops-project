@@ -33,7 +33,7 @@ the actual behavior: fix whichever is wrong in the same change.
 ### DevSecOps architecture
 
 ```mermaid
-flowchart LR
+flowchart TD
     CODE["Commit or<br/>pull request"] --> INIT["1. Initialization"]
     INIT --> CI["2a. Build and test"]
     INIT --> SEC["2b. Security scan"]
@@ -49,50 +49,22 @@ flowchart LR
 | Security scan | `security`, `ghas-report`, `dependencies` | Gitleaks, CodeQL, dependency review, OSV-Scanner, severity gates | SBOM, provenance |
 | Deploy | `cd` | Opt-in, branch guard, never on pull requests or schedules, environment rules, SHA-256 check | Monitoring, rollback |
 
-### Operational flowchart
+### Deploy decision
 
-Triggers are those in the caller template.
+Triggers are those in the caller template: push, pull request, manual dispatch,
+and a weekly schedule.
 
 ```mermaid
 flowchart TD
-    DEV["Developer commits on a branch"] --> EV{"Event"}
-    EV -->|"push to any branch"| INIT
-    EV -->|"pull request to main,<br/>develop, release/**"| INIT
-    EV -->|"manual dispatch"| INIT
-    EV -->|"weekly schedule"| INIT
-
-    subgraph INIT["1. Initialization Step (always first)"]
-        Y{"YAML syntax valid?"}
-        T{"Follows the DevSecOps<br/>pipeline template?<br/>(not implemented)"}:::manual
-        C{"JSON, pinned references,<br/>configuration valid?"}
-        Y -->|yes| T
-        T -.->|yes| C
-    end
-
-    Y -->|no| FIX
-    T -.->|no| FIX
-    C -->|no| FIX
-    C -->|yes| RUN["2. ci and security in parallel"]
-    RUN --> OK{"ci, security,<br/>severity gate pass?"}
-    OK -->|no| FIX["Fix the cause<br/>do not weaken the gate"]
-    FIX --> DEV
-    OK -->|yes| PR{"Pull request event?"}
-    PR -->|yes| REVIEW["Review and merge<br/>(repository ruleset)"]:::manual
-    REVIEW -->|"merge creates a push"| EV
-    PR -->|no| EN{"deploy-enabled?"}
-    EN -->|no| DONE["Checks complete"]
-    EN -->|yes| BR{"Not a schedule and ref<br/>in deploy-branches?"}
-    BR -->|no| DONE
-    BR -->|yes| ENV{"Environment rules allow?"}
-    ENV -->|no| BLOCK["Deployment blocked"]
-    ENV -->|yes| DEPLOY["Verify package and deploy"]
-    DEPLOY --> HEALTH{"Release healthy?<br/>(manual check)"}:::manual
-    HEALTH -->|yes| WATCH["Operate and monitor"]:::manual
-    HEALTH -->|no| ROLL["Roll back with the provider"]:::manual
-    ROLL --> DEV
-    WATCH -.->|"feedback"| DEV
-
-    classDef manual stroke-dasharray: 5 5
+    EV["Event"] --> OK{"Checks pass?"}
+    OK -->|no| FIX["Fix the cause"]
+    OK -->|yes| PR{"Pull request<br/>or schedule?"}
+    PR -->|yes| DONE["Checks complete"]
+    PR -->|no| EN{"deploy-enabled and ref<br/>in deploy-branches?"}
+    EN -->|no| DONE
+    EN -->|yes| ENV{"Environment<br/>rules allow?"}
+    ENV -->|no| BLOCK["Blocked"]
+    ENV -->|yes| DEPLOY["Deploy"]
 ```
 
 With `deploy-enabled: true`, only a push or manual dispatch on a ref listed in
@@ -113,22 +85,16 @@ flowchart TD
     end
     CALLER -->|"uses @40-character SHA"| MAIN["DEVSECOPS_WORKFLOW_MAIN.yml"]
     SELFTEST -->|"uses ./ path"| MAIN
-    MAIN --> INIT["job: initialization"]
-    INIT -->|needs| CI["job: ci"]
-    INIT -->|needs| SEC["job: security"]
-    CI -->|needs| CD["job: cd"]
-    SEC -->|needs| CD
-    INIT -->|"needs: deploy-allowed"| CD
-    CI -.->|calls| RCI["reusable-ci.yml<br/>job: ci"]
-    SEC -.->|calls| RSEC["reusable-security.yml<br/>job: security"]
-    RSEC -->|needs| GHAS["job: ghas-report"]
-    SEC -.->|calls| RDEP["reusable-security.yml<br/>job: dependencies"]
-    RDEP -.->|runs| DGATE["dependency_gate.py"]
-    CD -.->|calls| RCD["reusable-cd.yml<br/>job: deploy"]
-    INIT -.->|runs| VAL["validate_pipeline_references.py<br/>validate_pipeline_config.py"]
-    GHAS -.->|runs| GATE["codeql_report.py<br/>codeql_gate.py"]
+    MAIN --> INIT["initialization"]
+    INIT --> CI["ci: reusable-ci.yml"]
+    INIT --> SEC["security: reusable-security.yml<br/>security, ghas-report, dependencies"]
+    CI --> CD["cd: reusable-cd.yml"]
+    SEC --> CD
     UNIT -.->|runs| TESTS["tests/"]
 ```
+
+Arrows are `needs:`. `cd` also needs the `deploy-allowed` output of
+`initialization`. Section 1 lists which job runs each script.
 
 `ci` and `security` run in parallel. The orchestrator calls the other reusable
 workflows by `./` path, so they come from the same commit as the orchestrator.
@@ -170,20 +136,6 @@ All inputs are declared on the orchestrator and passed through unchanged.
 | `deploy-allowed` | Job `initialization` | Job `cd` condition |
 
 The orchestrator itself declares no outputs.
-
-### Data flow
-
-```mermaid
-flowchart LR
-    IN["Caller inputs"] --> MAIN["Orchestrator"]
-    SECRET["Secret: gitleaks-license"] --> MAIN
-    MAIN -->|"deploy-enabled, deploy-environment,<br/>deploy-script, deploy-branches,<br/>artifact-path"| INIT["initialization"]
-    INIT -->|"output: deploy-allowed"| CD
-    MAIN -->|"runtime*, working-directory,<br/>install, build, test, skip-*,<br/>artifact-path, artifact-name"| CI["reusable-ci.yml"]
-    MAIN -->|"codeql-languages, codeql-build-mode,<br/>codeql-severity-threshold,<br/>dependency-severity-threshold,<br/>gitleaks-license"| SEC["reusable-security.yml"]
-    MAIN -->|"artifact-name, deploy-script,<br/>deploy-environment"| CD["reusable-cd.yml"]
-    CI -->|"output: artifact-sha256"| CD
-```
 
 ## 4. Permissions
 
@@ -279,90 +231,8 @@ Runs only when `deploy-enabled` is true, `deploy-allowed` is `true`, `ci` and
 
 No secrets are passed to CD. The script should use OIDC for credentials.
 
-### Detailed flow
-
-Any failed step stops its job. `cd` starts only after `ci` and `security`
-succeed.
-
-```mermaid
-flowchart TD
-    EVENT["Workflow event"] --> I1
-
-    subgraph INIT["initialization"]
-        I1["Check out source and tooling"] --> I2{"deploy-enabled?"}
-        I2 -->|yes| I3["Require environment, script,<br/>artifact-path, deploy-branches"]
-        I3 --> IG["Set deploy-allowed from<br/>event and deploy-branches"]
-        I2 -->|no| I4["Parse YAML under .github"]
-        IG --> I4
-        I4 -.-> IT["Check template format<br/>(not implemented)"]:::manual
-        IT -.-> I5
-        I4 --> I5["Validate JSON and pinned references"]
-        I5 --> I6["Validate pipeline configuration"]
-    end
-
-    I6 --> C1
-    I6 --> S1
-    I6 --> P1
-
-    subgraph CI["ci"]
-        C1["Validate inputs"] --> C2["Check out, set up runtime"]
-        C2 --> C3["Install, build, test"]
-        C3 --> C4{"artifact-path set?"}
-        C4 -->|yes| C5["Package, record SHA-256, upload"]
-        C4 -->|no| C6["CI done"]
-        C5 --> C6
-    end
-
-    subgraph SEC["security"]
-        S1["Check out full history"] --> S2["Gitleaks"]
-        S2 --> S3{"codeql-languages is none?"}
-        S3 -->|no| S4["CodeQL init, optional autobuild, analyze"]
-        S4 --> S5["Upload codeql-sarif"]
-    end
-
-    subgraph DEP["dependencies"]
-        P1{"Pull request?"} -->|yes| P2["Dependency review"]
-        P1 -->|no| P3
-        P2 --> P3["OSV-Scanner"]
-        P3 --> P4{"Manifests found?"}
-        P4 -->|yes| P5["SARIF to code scanning<br/>(not on pull requests)"]
-        P5 --> P6{"Dependency gate<br/>(report only on pull requests)"}
-    end
-
-    subgraph GHAS["ghas-report"]
-        G1["Download codeql-sarif"] --> G2["Build and upload HTML and PDF report"]
-        G2 --> G3{"Severity gate"}
-    end
-
-    S5 --> G1
-    S3 -->|yes| J
-    G3 -->|pass| J
-    G3 -->|fail| STOP["Pipeline fails"]
-    P4 -->|no| J
-    P6 -->|pass| J
-    P6 -->|fail| STOP
-    C6 --> J{"ci and security succeeded,<br/>deploy-enabled, deploy-allowed,<br/>not a pull request or schedule?"}
-    J -->|no| END["No deployment"]
-    J -->|yes| D1
-
-    subgraph CD["cd"]
-        D1{"Environment protection rules"} -->|approved| D2["Check out, validate deploy-script"]
-        D2 --> D3["Download package"]
-        D3 --> D4{"SHA-256 matches?"}
-        D4 -->|yes| D5["Unpack and run deploy-script"]
-    end
-
-    D1 -->|rejected| STOP
-    D4 -->|no| STOP
-    I4 -->|"invalid YAML"| STOP
-    I5 -->|invalid| STOP
-    I6 -->|invalid| STOP
-
-    classDef manual stroke-dasharray: 5 5
-```
-
-The diagram shows only the main failure paths. Environment approval applies only
-if the environment is configured to require it.
+Any failed step stops its job. Environment approval applies only if the
+environment is configured to require it.
 
 ## 6. Artifacts
 
@@ -375,25 +245,6 @@ if the environment is configured to require it.
 On a public repository any signed-in user can download artifacts. `codeql-sarif`
 and `ghas-report` list unfixed findings, so they are kept for 1 day only. This
 is an accepted risk; the Security tab remains the restricted view.
-
-```mermaid
-sequenceDiagram
-    participant CI as ci
-    participant SEC as security
-    participant GHAS as ghas-report
-    participant STORE as Artifact storage
-    participant CD as deploy
-    par
-        CI->>STORE: Upload package (artifact-name)
-        CI-->>CD: artifact-sha256 output
-    and
-        SEC->>STORE: Upload codeql-sarif
-        STORE->>GHAS: Download codeql-sarif
-        GHAS->>STORE: Upload ghas-report
-    end
-    STORE->>CD: Download package
-    CD->>CD: Verify SHA-256
-```
 
 ## 7. Onboard an application
 
