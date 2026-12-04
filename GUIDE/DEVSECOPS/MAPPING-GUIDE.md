@@ -16,6 +16,21 @@ the actual behavior: fix whichever is wrong in the same change.
 | `.github/workflows/reusable-container.yml` | Build, scan, and push a container image to GHCR | Application caller job, optional |
 | `.github/workflows/reusable-release.yml` | Verify package and publish it as a GitHub release asset | Application caller job, optional |
 | `.github/workflows/ci.yml` | Self-test of this repository | Push, pull request, manual |
+| `.github/actions/validate-pipeline/action.yml` | Composite: YAML, JSON, pinned reference and configuration checks | Job `initialization` |
+| `.github/actions/deploy-guard/action.yml` | Composite: Deployment input validation and branch guard | Job `initialization` |
+| `.github/actions/validate-ci-inputs/action.yml` | Composite: CI input validation | `reusable-ci.yml` |
+| `.github/actions/setup-runtime/action.yml` | Composite: Python or Node.js setup | `reusable-ci.yml` |
+| `.github/actions/package-artifact/action.yml` | Composite: Archive, SHA-256, upload | `reusable-ci.yml` |
+| `.github/actions/secret-scan/action.yml` | Composite: Gitleaks | Job `security` |
+| `.github/actions/codeql-scan/action.yml` | Composite: CodeQL analysis and SARIF upload | Job `security` |
+| `.github/actions/codeql-report/action.yml` | Composite: Report and CodeQL severity gate | Job `ghas-report` |
+| `.github/actions/dependency-scan/action.yml` | Composite: Dependency review, OSV-Scanner, severity gate | Job `dependencies` |
+| `.github/actions/validate-deploy-script/action.yml` | Composite: Deploy script validation | `reusable-cd.yml` |
+| `.github/actions/verify-package/action.yml` | Composite: Download, SHA-256 check, unpack | `reusable-cd.yml`, `reusable-release.yml` |
+| `.github/actions/build-scan-image/action.yml` | Composite: Image build and Trivy gate | `reusable-container.yml` |
+| `.github/actions/push-image/action.yml` | Composite: GHCR push | `reusable-container.yml` |
+| `.github/actions/validate-release/action.yml` | Composite: Tag, asset name and digest checks | `reusable-release.yml` |
+| `.github/actions/publish-release/action.yml` | Composite: Zip and create the release | `reusable-release.yml` |
 | `scripts/validate_pipeline_references.py` | JSON syntax and pinned `uses:` check | Job `initialization` |
 | `scripts/validate_pipeline_config.py` | JSON schema check | Job `initialization` |
 | `scripts/codeql_report.py` | HTML and PDF report from SARIF | Job `ghas-report` |
@@ -102,8 +117,14 @@ Arrows are `needs:`. `cd` also needs the `deploy-allowed` output of
 
 `ci` and `security` run in parallel. The orchestrator calls the other reusable
 workflows by `./` path, so they come from the same commit as the orchestrator.
-Scripts are checked out from `job.workflow_repository` at `job.workflow_sha`,
-so they match that commit too. Application repositories do not copy scripts.
+Composite actions are called by `$/` path, which resolves to this repository at
+the running commit, even from an application repository. Actions run scripts
+from `scripts/` inside their own downloaded copy, outside the workspace, so
+scripts match that commit too. Application repositories do not copy scripts.
+
+Reusable workflows keep triggers, inputs, outputs, permissions, environments,
+concurrency, checkout, and step order. Step logic lives in one folder per
+composite action under `.github/actions/`.
 
 `reusable-container.yml` and `reusable-release.yml` are called directly by
 application caller jobs that need the `devsecops` job, so they run only after
@@ -187,8 +208,7 @@ The caller job must grant the full first row, even when deployment is disabled.
 
 ### initialization
 
-1. Checks out the application source, then the pipeline tooling, which is moved
-   to `$RUNNER_TEMP/dso`.
+1. Checks out the application source.
 2. If `deploy-enabled`, requires `deploy-environment`, `deploy-script`,
    `artifact-path`, and at least one `deploy-branches` entry in the form
    `refs/heads/<name>` or `refs/tags/<name>`.
@@ -257,7 +277,7 @@ Runs only when `deploy-enabled` is true, `deploy-allowed` is `true`, `ci` and
 1. Binds to the GitHub environment. One deployment per environment at a time.
 2. Requires `deploy-script` to be a tracked regular `.sh` file inside the
    repository.
-3. Downloads the package, verifies its SHA-256, and unpacks it.
+3. `verify-package` downloads the package, verifies its SHA-256, and unpacks it.
 4. Runs the script with `ARTIFACT_PATH` set to the unpacked directory.
 
 No secrets are passed to CD. The script should use OIDC for credentials.
@@ -281,7 +301,8 @@ environment is configured to require it.
 ### release (reusable-release.yml)
 
 1. Fails unless the event is a tag push.
-2. Downloads the package, verifies its SHA-256, and zips its contents.
+2. `verify-package` downloads, verifies, and unpacks the package; the job zips
+   its contents.
 3. Creates a release for the tag with generated notes and attaches the zip and
    its `.sha256` file. It fails if the release already exists.
 
@@ -321,6 +342,8 @@ remains the restricted view.
 ## 8. Limits to know
 
 - The YAML check is a syntax parse only, not a lint.
+- `$/` action references need runner 2.336.0 or newer and are not available on
+  GitHub Enterprise Server.
 - Nothing checks that an application's pipeline follows
   `.github/templates/pipeline_dso.yaml`.
 - The JSON files do not drive anything. `buildCommand`, `branchPatterns`,
@@ -354,7 +377,9 @@ remains the restricted view.
 
 ## 9. Changing the pipeline
 
-1. Reuse or extend a reusable workflow. Do not copy jobs.
+1. Reuse or extend a reusable workflow or composite action. Do not copy jobs or
+   steps. Put new step logic in `.github/actions/<name>/action.yml`, add it to
+   section 1, and pass values as inputs, not as `${{ }}` inside `run`.
 2. When adding an input, declare it in the reusable workflow **and** the
    orchestrator, pass it through, and update section 3.
 3. When a job needs a new permission, grant it on the job, the orchestrator

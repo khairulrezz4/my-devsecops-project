@@ -118,102 +118,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check out pipeline tooling
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .dso-tooling
-          persist-credentials: false
-
-      - name: Isolate pipeline tooling
-        shell: bash
-        run: |
-          set -euo pipefail
-          mv .dso-tooling "$RUNNER_TEMP/dso"
-
-      - name: Validate deployment inputs
-        if: inputs['deploy-enabled']
-        env:
-          DEPLOY_ENVIRONMENT: ${{ inputs['deploy-environment'] }}
-          DEPLOY_SCRIPT: ${{ inputs['deploy-script'] }}
-          ARTIFACT_PATH: ${{ inputs['artifact-path'] }}
-          DEPLOY_BRANCHES: ${{ inputs['deploy-branches'] }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -z "$DEPLOY_ENVIRONMENT" || -z "$DEPLOY_SCRIPT" || -z "$ARTIFACT_PATH" ]]; then
-            echo "::error::deploy-enabled requires deploy-environment, deploy-script, and artifact-path."
-            exit 1
-          fi
-          IFS=',' read -ra branches <<< "$DEPLOY_BRANCHES"
-          count=0
-          for branch in "${branches[@]}"; do
-            branch="${branch//[[:space:]]/}"
-            [[ -z "$branch" ]] && continue
-            if [[ ! "$branch" =~ ^refs/(heads|tags)/[A-Za-z0-9._/-]+$ ]]; then
-              echo "::error::deploy-branches entries must be exact refs such as refs/heads/main: $branch"
-              exit 1
-            fi
-            count=$((count + 1))
-          done
-          if (( count == 0 )); then
-            echo "::error::deploy-enabled requires at least one deploy-branches entry."
-            exit 1
-          fi
-
-      - name: Evaluate deploy branch guard
+      - name: Check deploy guard
         id: guard
         if: inputs['deploy-enabled']
-        env:
-          DEPLOY_BRANCHES: ${{ inputs['deploy-branches'] }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          allowed=false
-          case "$EVENT_NAME" in
-            pull_request|pull_request_target|schedule)
-              reason="event $EVENT_NAME never deploys"
-              ;;
-            *)
-              reason="$REF is not listed in deploy-branches"
-              IFS=',' read -ra branches <<< "$DEPLOY_BRANCHES"
-              for branch in "${branches[@]}"; do
-                branch="${branch//[[:space:]]/}"
-                if [[ -n "$branch" && "$branch" == "$REF" ]]; then
-                  allowed=true
-                fi
-              done
-              ;;
-          esac
-          echo "allowed=$allowed" >> "$GITHUB_OUTPUT"
-          if [[ "$allowed" != "true" ]]; then
-            echo "::notice::Deployment skipped: $reason."
-            echo "Deployment skipped: $reason." >> "$GITHUB_STEP_SUMMARY"
-          fi
+        uses: $/.github/actions/deploy-guard
+        with:
+          deploy-environment: ${{ inputs['deploy-environment'] }}
+          deploy-script: ${{ inputs['deploy-script'] }}
+          artifact-path: ${{ inputs['artifact-path'] }}
+          deploy-branches: ${{ inputs['deploy-branches'] }}
 
-      - name: Validate workflow YAML
-        shell: bash
-        run: |
-          set -euo pipefail
-          mapfile -t workflow_files < <(git ls-files '.github/*.yml' '.github/*.yaml')
-          if (( ${#workflow_files[@]} == 0 )); then
-            echo "::error::No workflow YAML files were found."
-            exit 1
-          fi
-          ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' "${workflow_files[@]}"
-
-      - name: Validate JSON and immutable references
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        shell: bash
-        run: python "$RUNNER_TEMP/dso/scripts/validate_pipeline_references.py"
-
-      - name: Validate pipeline configuration
-        shell: bash
-        run: python "$RUNNER_TEMP/dso/scripts/validate_pipeline_config.py"
+      - name: Validate pipeline files
+        uses: $/.github/actions/validate-pipeline
 
   ci:
     name: Build Step

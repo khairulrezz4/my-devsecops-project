@@ -1,0 +1,30 @@
+name: Verify build package
+description: Download the build package, verify its SHA-256, and unpack it to $RUNNER_TEMP/artifact
+
+inputs:
+  artifact-name:
+    description: Build artifact to download
+    required: true
+  artifact-sha256:
+    description: Expected SHA-256 of the package, from the CI job
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download build artifact
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs['artifact-name'] }}
+        path: ${{ runner.temp }}/download
+
+    - name: Verify and unpack build package
+      env:
+        EXPECTED_SHA256: ${{ inputs['artifact-sha256'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        package="$RUNNER_TEMP/download/package.tar.gz"
+        echo "$EXPECTED_SHA256  $package" | sha256sum --check --strict
+        mkdir "$RUNNER_TEMP/artifact"
+        tar -xzf "$package" -C "$RUNNER_TEMP/artifact"

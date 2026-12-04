@@ -1,0 +1,26 @@
+name: Validate pipeline
+description: Check workflow YAML, JSON, pinned references and configuration in the checkout
+
+runs:
+  using: composite
+  steps:
+    - name: Validate workflow YAML
+      shell: bash
+      run: |
+        set -euo pipefail
+        mapfile -t workflow_files < <(git ls-files '.github/*.yml' '.github/*.yaml')
+        if (( ${#workflow_files[@]} == 0 )); then
+          echo "::error::No workflow YAML files were found."
+          exit 1
+        fi
+        ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' "${workflow_files[@]}"
+
+    - name: Validate JSON and immutable references
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      shell: bash
+      run: python "$GITHUB_ACTION_PATH/../../../scripts/validate_pipeline_references.py"
+
+    - name: Validate pipeline configuration
+      shell: bash
+      run: python "$GITHUB_ACTION_PATH/../../../scripts/validate_pipeline_config.py"

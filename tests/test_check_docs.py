@@ -46,6 +46,22 @@ class GuideTests(unittest.TestCase):
         self.assertTrue(self.check([]))
         self.assertTrue(self.check(["scripts/a.py", "scripts/gone.py"]))
 
+    def test_unmapped_action_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            action = root / ".github" / "actions" / "a"
+            action.mkdir(parents=True)
+            (action / "action.yml").touch()
+            (root / "x").touch()
+            guide = """## 1. File map
+
+| `x` | x |
+"""
+            self.assertEqual(
+                check_docs.check_guide(guide, root),
+                ["guide file map does not list: .github/actions/a/action.yml"],
+            )
+
     def test_unmapped_file_fails(self):
         self.assertTrue(self.check(["scripts"]))
 

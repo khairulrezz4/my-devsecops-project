@@ -1,0 +1,46 @@
+name: Package artifact
+description: Archive the build output, record its SHA-256 and upload it
+
+inputs:
+  artifact-path:
+    description: Build output path from the repository root
+    required: true
+  artifact-name:
+    description: Artifact name
+    required: true
+
+outputs:
+  sha256:
+    description: SHA-256 of the package
+    value: ${{ steps.package.outputs.sha256 }}
+
+runs:
+  using: composite
+  steps:
+    - name: Package build output
+      id: package
+      env:
+        ARTIFACT_PATH: ${{ inputs['artifact-path'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        package="$RUNNER_TEMP/package.tar.gz"
+        if [[ -d "$ARTIFACT_PATH" && -n "$(find "$ARTIFACT_PATH" -type f -print -quit)" ]]; then
+          tar -czf "$package" -C "$ARTIFACT_PATH" .
+        elif [[ -f "$ARTIFACT_PATH" ]]; then
+          tar -czf "$package" -C "$(dirname -- "$ARTIFACT_PATH")" -- "$(basename -- "$ARTIFACT_PATH")"
+        else
+          echo "::error::Build package is missing or empty: $ARTIFACT_PATH"
+          exit 1
+        fi
+        digest="$(sha256sum "$package")"
+        echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+    - name: Upload build package to GitHub artifact storage
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs['artifact-name'] }}
+        path: ${{ runner.temp }}/package.tar.gz
+        if-no-files-found: error
+        retention-days: 7
+        compression-level: 0

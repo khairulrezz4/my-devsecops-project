@@ -39,88 +39,19 @@ jobs:
       packages: write
     outputs:
       image: ${{ steps.push.outputs.image }}
-    env:
-      TRIVY_IMAGE: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 # 0.77.0
-      LOCAL_TAG: local/scan:${{ github.sha }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Validate inputs
-        id: inputs
-        env:
-          CONTEXT: ${{ inputs['context'] }}
-          IMAGE_NAME: ${{ inputs['image-name'] }}
-          THRESHOLD: ${{ inputs['severity-threshold'] }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ ! "$CONTEXT" =~ ^[A-Za-z0-9_.][A-Za-z0-9._/-]*$ || "$CONTEXT" == *..* ]]; then
-            echo "::error::context must be a relative path inside the repository."
-            exit 1
-          fi
-          if [[ -L "$CONTEXT/Dockerfile" ]] || ! git ls-files --error-unmatch -- "$CONTEXT/Dockerfile" >/dev/null; then
-            echo "::error::context must contain a tracked regular Dockerfile."
-            exit 1
-          fi
-          if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
-            echo "::error::image-name must be lowercase letters, digits, '.', '_' or '-'."
-            exit 1
-          fi
-          case "$THRESHOLD" in
-            low) severities=LOW,MEDIUM,HIGH,CRITICAL ;;
-            medium) severities=MEDIUM,HIGH,CRITICAL ;;
-            high) severities=HIGH,CRITICAL ;;
-            critical) severities=CRITICAL ;;
-            *) echo "::error::severity-threshold must be low, medium, high, or critical."; exit 1 ;;
-          esac
-          echo "severities=$severities" >> "$GITHUB_OUTPUT"
-
-      - name: Build image
-        env:
-          CONTEXT: ${{ inputs['context'] }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker build \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -t "$LOCAL_TAG" -- "$CONTEXT"
-          docker save -o "$RUNNER_TEMP/image.tar" "$LOCAL_TAG"
-
-      - name: Scan image with Trivy
-        env:
-          SEVERITIES: ${{ steps.inputs.outputs.severities }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/trivy"
-          mkdir -p "$out"
-          status=0
-          docker run --rm -v "$RUNNER_TEMP:/work" "$TRIVY_IMAGE" image \
-            --input /work/image.tar --scanners vuln --severity "$SEVERITIES" \
-            --exit-code 3 --format json --output /work/trivy/results.json || status=$?
-          if [[ "$status" != 0 && "$status" != 3 ]]; then
-            echo "::error::Trivy failed with exit code $status."
-            exit 1
-          fi
-          docker run --rm -v "$RUNNER_TEMP:/work" "$TRIVY_IMAGE" convert \
-            --format table /work/trivy/results.json
-          if [[ "$status" == 3 ]]; then
-            echo "::error::Image has vulnerabilities at or above $SEVERITIES."
-            exit 1
-          fi
-
-      - name: Upload Trivy results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Build and scan image
+        uses: $/.github/actions/build-scan-image
         with:
-          name: trivy-results
-          path: ${{ runner.temp }}/trivy/results.json
-          if-no-files-found: ignore
-          retention-days: 1
+          context: ${{ inputs['context'] }}
+          image-name: ${{ inputs['image-name'] }}
+          severity-threshold: ${{ inputs['severity-threshold'] }}
+          local-tag: local/scan:${{ github.sha }}
 
       - name: Push image to GHCR
         id: push
@@ -129,25 +60,7 @@ jobs:
           github.event_name != 'pull_request' &&
           github.event_name != 'pull_request_target' &&
           github.event_name != 'schedule'
-        env:
-          IMAGE_NAME: ${{ inputs['image-name'] }}
-          REF_NAME: ${{ github.ref_name }}
-          GITHUB_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY,,}/$IMAGE_NAME"
-          tags=("sha-$GITHUB_SHA")
-          ref_tag="${REF_NAME//[^A-Za-z0-9_.-]/-}"
-          if [[ "$ref_tag" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]]; then
-            tags+=("$ref_tag")
-          fi
-          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          trap 'docker logout ghcr.io' EXIT
-          for tag in "${tags[@]}"; do
-            docker tag "$LOCAL_TAG" "$image:$tag"
-            docker push "$image:$tag"
-          done
-          ref="$(docker inspect --format '{{index .RepoDigests 0}}' "$image:sha-$GITHUB_SHA")"
-          echo "image=$ref" >> "$GITHUB_OUTPUT"
-          echo "Pushed \`$ref\` (tags: ${tags[*]})." >> "$GITHUB_STEP_SUMMARY"
+        uses: $/.github/actions/push-image
+        with:
+          image-name: ${{ inputs['image-name'] }}
+          local-tag: local/scan:${{ github.sha }}
