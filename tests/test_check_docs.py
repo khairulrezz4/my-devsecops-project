@@ -8,8 +8,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import check_docs
 
-NEW = "## 2026-01-02 10:00 MYT - New\n\n- a\n"
-OLD = "## 2026-01-01 10:00 MYT - Old\n\n- b\n"
+NEW = "## 02-01-2026 10:00 MYT - New\n\n- a\n"
+OLD = "## 01-01-2026 10:00 MYT - Old\n\n- b\n"
 
 
 class ChangelogTests(unittest.TestCase):
@@ -20,9 +20,10 @@ class ChangelogTests(unittest.TestCase):
         for text in (
             "",
             OLD + NEW,
-            "## 2026-01-02 - No time\n- a\n",
-            "## 2026-13-02 10:00 MYT - Bad month\n- a\n",
-            "## 2026-01-02 10:00 MYT - No bullets\n",
+            "## 02-01-2026 - No time\n- a\n",
+            "## 02-13-2026 10:00 MYT - Bad month\n- a\n",
+            "## 2026-01-02 10:00 MYT - Old format\n- a\n",
+            "## 02-01-2026 10:00 MYT - No bullets\n",
             NEW + "- x\n" * 5,
         ):
             with self.subTest(text=text):

@@ -9,7 +9,7 @@ from pathlib import Path
 
 CHANGELOG = Path("CHANGELOG.md")
 GUIDE = Path("GUIDE/DEVSECOPS/MAPPING-GUIDE.md")
-HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) MYT - \S.*$")
+HEADING = re.compile(r"^## (\d{2}-\d{2}-\d{4} \d{2}:\d{2}) MYT - \S.*$")
 TABLE_PATH = re.compile(r"^\| `([^`]+)` \|")
 MAPPED_DIRECTORIES = (".github/workflows", "scripts")
 MAPPED_SUFFIXES = {".yml", ".yaml", ".py"}
@@ -32,7 +32,7 @@ def check_changelog(text: str) -> list[str]:
             errors.append(f"entry needs 1 to 5 bullets, found {bullets}: {heading}")
         match = HEADING.match(heading)
         try:
-            stamp = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M") if match else None
+            stamp = datetime.strptime(match.group(1), "%d-%m-%Y %H:%M") if match else None
         except ValueError:
             stamp = None
         if stamp is None:
