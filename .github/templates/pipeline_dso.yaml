@@ -48,6 +48,7 @@ jobs:
       artifact-path: dist
       artifact-name: web-dist
       codeql-languages: javascript-typescript
+      dependency-severity-threshold: high
       deploy-enabled: false
       deploy-environment: ''
       deploy-script: ''

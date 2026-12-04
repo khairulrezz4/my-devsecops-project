@@ -56,6 +56,11 @@ on:
         required: false
         type: string
         default: '7.0'
+      dependency-severity-threshold:
+        description: 'Fail on dependency vulnerabilities at or above: low, moderate, high, or critical'
+        required: false
+        type: string
+        default: high
       artifact-path:
         description: Optional build output path, relative to the repository root
         required: false
@@ -237,6 +242,7 @@ jobs:
       codeql-languages: ${{ inputs['codeql-languages'] }}
       codeql-build-mode: ${{ inputs['codeql-build-mode'] }}
       codeql-severity-threshold: ${{ inputs['codeql-severity-threshold'] }}
+      dependency-severity-threshold: ${{ inputs['dependency-severity-threshold'] }}
     secrets:
       gitleaks-license: ${{ secrets['gitleaks-license'] }}
 

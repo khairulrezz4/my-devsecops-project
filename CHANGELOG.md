@@ -3,6 +3,18 @@
 Every change to this repository adds an entry at the top, with the date, time in
 MYT (UTC+8), a title, and a bulleted description.
 
+## 2026-12-05 00:17 MYT - Add dependency scanning and gate
+
+- Added job `dependencies` to `reusable-security.yml`: dependency review on
+  pull requests, and OSV-Scanner (image pinned by digest) on every event.
+- Added input `dependency-severity-threshold` (default `high`) to the security
+  workflow and orchestrator; the caller template sets it.
+- Added `scripts/dependency_gate.py`; unknown severity fails closed, pull
+  requests report only. OSV SARIF goes to code scanning outside pull requests.
+- Added gate tests with a synthetic fixture, `tests/fixtures/osv-results.json`.
+- New job permissions: `actions: read`, `contents: read`,
+  `security-events: write`, already granted by callers. Guide updated.
+
 ## 2026-12-05 00:07 MYT - Add deploy branch guard and weekly schedule
 
 - Added orchestrator input `deploy-branches` (exact refs, default

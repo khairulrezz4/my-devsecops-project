@@ -11,17 +11,19 @@ the actual behavior: fix whichever is wrong in the same change.
 | `.github/templates/pipeline_dso.yaml` | Caller template, copied into an application repository | Application events |
 | `.github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml` | Orchestrator (`workflow_call`) | Caller template, `ci.yml` |
 | `.github/workflows/reusable-ci.yml` | Build, test, package | Orchestrator job `ci` |
-| `.github/workflows/reusable-security.yml` | Secret scan, CodeQL, severity gate | Orchestrator job `security` |
+| `.github/workflows/reusable-security.yml` | Secret scan, CodeQL, dependency scan, severity gates | Orchestrator job `security` |
 | `.github/workflows/reusable-cd.yml` | Verify package and deploy | Orchestrator job `cd` |
 | `.github/workflows/ci.yml` | Self-test of this repository | Push, pull request, manual |
 | `scripts/validate_pipeline_references.py` | JSON syntax and pinned `uses:` check | Job `initialization` |
 | `scripts/validate_pipeline_config.py` | JSON schema check | Job `initialization` |
 | `scripts/codeql_report.py` | HTML and PDF report from SARIF | Job `ghas-report` |
 | `scripts/codeql_gate.py` | Severity gate | Job `ghas-report` |
+| `scripts/dependency_gate.py` | Dependency severity gate from OSV-Scanner JSON | Job `dependencies` |
 | `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py`, Changelog-agent |
 | `.github/pipeline/build-list.json` | Build intent (schema-checked only) | Job `initialization` |
 | `.github/pipeline/deployment-targets.json` | Environment intent (schema-checked only) | Job `initialization` |
-| `tests/test_scripts.py` | Tests for the gate and reference check | `ci.yml` job `scripts` |
+| `tests/test_scripts.py` | Tests for the gates and reference check | `ci.yml` job `scripts` |
+| `tests/fixtures/osv-results.json` | Synthetic OSV-Scanner results for the dependency gate tests | `tests/test_scripts.py` |
 | `tests/test_check_docs.py` | Tests for the document check, including this repository's documents | `ci.yml` job `scripts` |
 | `POC/python/` | Sample application used by the self-test | `ci.yml` job `pipeline` |
 | `.github/dependabot.yml` | Weekly action updates, 7-day cooldown | Dependabot |
@@ -44,7 +46,7 @@ flowchart LR
 | Commit or pull request | | Branch ruleset (repository setting) | Planning and threat modelling |
 | Initialization | `initialization` | YAML syntax, JSON, pinned references, configuration | Template format check |
 | Build and test | `ci` | Build, test, package SHA-256 | |
-| Security scan | `security`, `ghas-report` | Gitleaks, CodeQL, severity gate | Dependency scan, SBOM, provenance |
+| Security scan | `security`, `ghas-report`, `dependencies` | Gitleaks, CodeQL, dependency review, OSV-Scanner, severity gates | SBOM, provenance |
 | Deploy | `cd` | Opt-in, branch guard, never on pull requests or schedules, environment rules, SHA-256 check | Monitoring, rollback |
 
 ### Operational flowchart
@@ -120,6 +122,8 @@ flowchart TD
     CI -.->|calls| RCI["reusable-ci.yml<br/>job: ci"]
     SEC -.->|calls| RSEC["reusable-security.yml<br/>job: security"]
     RSEC -->|needs| GHAS["job: ghas-report"]
+    SEC -.->|calls| RDEP["reusable-security.yml<br/>job: dependencies"]
+    RDEP -.->|runs| DGATE["dependency_gate.py"]
     CD -.->|calls| RCD["reusable-cd.yml<br/>job: deploy"]
     INIT -.->|runs| VAL["validate_pipeline_references.py<br/>validate_pipeline_config.py"]
     GHAS -.->|runs| GATE["codeql_report.py<br/>codeql_gate.py"]
@@ -150,6 +154,7 @@ All inputs are declared on the orchestrator and passed through unchanged.
 | `codeql-languages` | string | yes | | Security: comma-separated, or `none` |
 | `codeql-build-mode` | string | no | `none` | Security: `none` or `autobuild` |
 | `codeql-severity-threshold` | string | no | `'7.0'` | Security: 0 to 10 |
+| `dependency-severity-threshold` | string | no | `high` | Security: `low`, `moderate`, `high`, or `critical` |
 | `deploy-enabled` | boolean | no | `false` | Orchestrator |
 | `deploy-environment` | string | for deployment | `''` | CD |
 | `deploy-script` | string | for deployment | `''` | CD |
@@ -175,7 +180,7 @@ flowchart LR
     MAIN -->|"deploy-enabled, deploy-environment,<br/>deploy-script, deploy-branches,<br/>artifact-path"| INIT["initialization"]
     INIT -->|"output: deploy-allowed"| CD
     MAIN -->|"runtime*, working-directory,<br/>install, build, test, skip-*,<br/>artifact-path, artifact-name"| CI["reusable-ci.yml"]
-    MAIN -->|"codeql-languages, codeql-build-mode,<br/>codeql-severity-threshold,<br/>gitleaks-license"| SEC["reusable-security.yml"]
+    MAIN -->|"codeql-languages, codeql-build-mode,<br/>codeql-severity-threshold,<br/>dependency-severity-threshold,<br/>gitleaks-license"| SEC["reusable-security.yml"]
     MAIN -->|"artifact-name, deploy-script,<br/>deploy-environment"| CD["reusable-cd.yml"]
     CI -->|"output: artifact-sha256"| CD
 ```
@@ -191,6 +196,7 @@ Workflow-level default is `contents: read` everywhere.
 | `ci` | | read | | | |
 | `security` | read | read | | read | write |
 | `ghas-report` | | read | | | |
+| `dependencies` | read | read | | | write |
 | `cd` / `deploy` | read | read | write | | |
 
 The caller job must grant the full first row, even when deployment is disabled.
@@ -239,6 +245,26 @@ threshold, or with level `error` and no severity. It also fails when no SARIF
 file exists. With `codeql-languages: none`, CodeQL and `ghas-report` are
 skipped and Gitleaks still runs.
 
+### dependencies
+
+Runs in parallel with `security`, on every event.
+
+1. Validates `dependency-severity-threshold`.
+2. On `pull_request`, `dependency-review-action` fails on newly added
+   dependencies with vulnerabilities at or above the threshold.
+3. OSV-Scanner scans the whole checkout recursively. It runs from the image
+   `ghcr.io/google/osv-scanner-action`, pinned by digest, with the source
+   mounted read-only. Exit code 128 (no manifests or lockfiles) skips the
+   remaining steps with a notice. Any other error fails the job.
+4. Outside pull requests, the results are converted to SARIF and uploaded to
+   code scanning with category `osv-scanner`.
+5. `dependency_gate.py` fails on a vulnerability group at or above the
+   threshold. It reads the group's CVSS score, then the advisory's severity
+   label. A group with neither fails closed. On pull requests it reports only.
+
+Suppress a finding only with an `osv-scanner.toml` entry that states a reason
+and an expiry. Do not lower the threshold.
+
 ### cd
 
 Runs only when `deploy-enabled` is true, `deploy-allowed` is `true`, `ci` and
@@ -276,6 +302,7 @@ flowchart TD
 
     I6 --> C1
     I6 --> S1
+    I6 --> P1
 
     subgraph CI["ci"]
         C1["Validate inputs"] --> C2["Check out, set up runtime"]
@@ -293,6 +320,15 @@ flowchart TD
         S4 --> S5["Upload codeql-sarif"]
     end
 
+    subgraph DEP["dependencies"]
+        P1{"Pull request?"} -->|yes| P2["Dependency review"]
+        P1 -->|no| P3
+        P2 --> P3["OSV-Scanner"]
+        P3 --> P4{"Manifests found?"}
+        P4 -->|yes| P5["SARIF to code scanning<br/>(not on pull requests)"]
+        P5 --> P6{"Dependency gate<br/>(report only on pull requests)"}
+    end
+
     subgraph GHAS["ghas-report"]
         G1["Download codeql-sarif"] --> G2["Build and upload HTML and PDF report"]
         G2 --> G3{"Severity gate"}
@@ -302,6 +338,9 @@ flowchart TD
     S3 -->|yes| J
     G3 -->|pass| J
     G3 -->|fail| STOP["Pipeline fails"]
+    P4 -->|no| J
+    P6 -->|pass| J
+    P6 -->|fail| STOP
     C6 --> J{"ci and security succeeded,<br/>deploy-enabled, deploy-allowed,<br/>not a pull request or schedule?"}
     J -->|no| END["No deployment"]
     J -->|yes| D1
@@ -386,7 +425,16 @@ sequenceDiagram
   collide.
 - An approval that outlasts the 7-day retention leaves no package to deploy.
 - CodeQL on a private repository needs a GitHub code security license.
-- Dependency scanning, SBOM, and artifact provenance are not implemented.
+- SBOM and artifact provenance are not implemented.
+- OSV-Scanner only reads manifests and lockfiles it recognizes. A repository
+  without one gets no dependency scan, only a notice.
+- On pull requests the OSV gate reports only, so a newly disclosed
+  vulnerability in an unchanged dependency does not block unrelated work.
+  The next push or weekly schedule enforces it.
+- A vulnerability with no CVSS score and no severity label blocks the
+  pipeline.
+- `dependency-review-action` needs the dependency graph, which is on by default
+  for public repositories.
 
 ## 9. Changing the pipeline
 

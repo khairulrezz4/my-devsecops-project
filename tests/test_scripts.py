@@ -7,7 +7,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import codeql_gate
+import dependency_gate
 from validate_pipeline_references import USES_PATTERN, check_target
+
+OSV_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "osv-results.json"
 
 
 def sarif(severity=None, level=None, suppressed=False, extension=False):
@@ -48,6 +51,61 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.run_gate(sarif(severity="9.0", suppressed=True)), 0)
 
     def test_missing_sarif_fails_closed(self):
+        self.assertEqual(self.run_gate(None), 1)
+
+
+def osv(group):
+    return {
+        "results": [
+            {
+                "packages": [
+                    {
+                        "package": {"name": "p", "version": "1", "ecosystem": "PyPI"},
+                        "vulnerabilities": [{"id": "V1"}],
+                        "groups": [group],
+                    }
+                ]
+            }
+        ]
+    }
+
+
+class DependencyGateTests(unittest.TestCase):
+    def run_gate(self, document, *args):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "results.json")
+            if document is not None:
+                path.write_text(json.dumps(document), encoding="utf-8")
+            return dependency_gate.main([str(path), *args])
+
+    def test_fixture_fails_at_high(self):
+        self.assertEqual(dependency_gate.main([str(OSV_FIXTURE), "--threshold", "high"]), 1)
+
+    def test_fixture_blocks_high_and_label_only(self):
+        document = json.loads(OSV_FIXTURE.read_text(encoding="utf-8"))
+        found = dependency_gate.blocking(dependency_gate.findings(document), 7.0)
+        self.assertEqual(sorted(i["ids"][0] for i in found), ["TEST-HIGH-1", "TEST-LABEL-1"])
+
+    def test_fixture_report_only_passes(self):
+        self.assertEqual(dependency_gate.main([str(OSV_FIXTURE), "--report-only"]), 0)
+
+    def test_below_threshold_passes(self):
+        self.assertEqual(self.run_gate(osv({"ids": ["V1"], "max_severity": "6.9"})), 0)
+
+    def test_threshold_boundary_fails(self):
+        self.assertEqual(self.run_gate(osv({"ids": ["V1"], "max_severity": "7.0"})), 1)
+
+    def test_moderate_threshold_fails_on_moderate(self):
+        group = {"ids": ["V1"], "max_severity": "5.4"}
+        self.assertEqual(self.run_gate(osv(group), "--threshold", "moderate"), 1)
+
+    def test_unknown_severity_fails_closed(self):
+        self.assertEqual(self.run_gate(osv({"ids": ["V1"], "max_severity": ""})), 1)
+
+    def test_no_findings_passes(self):
+        self.assertEqual(self.run_gate({"results": []}), 0)
+
+    def test_missing_results_fails_closed(self):
         self.assertEqual(self.run_gate(None), 1)
 
 
