@@ -128,7 +128,7 @@ All inputs are declared on the orchestrator and passed through unchanged.
 
 | Secret | Required | Consumed by |
 | --- | --- | --- |
-| `gitleaks-license` | Organization-owned repositories | Security |
+| `gitleaks-license` | No; unused, kept for caller compatibility | None |
 
 | Output | Produced by | Consumed by |
 | --- | --- | --- |
@@ -188,7 +188,8 @@ caller. Never build them from event data such as titles or branch names.
 
 ### security and ghas-report
 
-1. Gitleaks scans with full history checked out.
+1. The Gitleaks CLI (version and SHA-256 pinned) scans the pull request range
+   `base.sha..head.sha`, or the full history on other events.
 2. CodeQL analyzes and uploads artifact `codeql-sarif`.
 3. `ghas-report` builds artifact `ghas-report`, then enforces the gate.
 

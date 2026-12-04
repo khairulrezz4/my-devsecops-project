@@ -3,6 +3,19 @@
 Every change to this repository adds an entry at the top, with the date, time in
 MYT (UTC+8), a title, and a bulleted description.
 
+## 2026-12-05 00:34 MYT - Run Gitleaks CLI instead of gitleaks-action
+
+- `gitleaks-action` scans `<first PR commit>^..<last PR commit>`; this failed
+  on PR #5 because its first commit was a root commit with no parent. The next
+  `develop` to `main` pull request would fail the same way.
+- `reusable-security.yml` now downloads the Gitleaks 8.24.3 CLI, verifies its
+  pinned SHA-256, and scans `base.sha..head.sha` on pull requests and the full
+  history on other events. Findings are redacted and fail the job.
+- Dropped `pull-requests: read` from the `security` job and the gitleaks SARIF
+  artifact; findings show redacted in the job log.
+- Secret `gitleaks-license` is now unused; it stays declared so existing
+  callers do not break. README and mapping guide updated.
+
 ## 2026-12-05 00:24 MYT - Simplify mapping guide diagrams
 
 - Replaced the operational flowchart in `MAPPING-GUIDE.md` with a short deploy

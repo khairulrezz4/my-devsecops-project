@@ -34,7 +34,6 @@ Reference guides are in `GUIDES/`:
    floating references.
 6. Add a branch ruleset requiring pull requests on protected branches. The
    pipeline does not block direct pushes.
-7. For organization repositories, pass the `gitleaks-license` secret.
 
 The caller job must grant `actions: read`, `contents: read`, `id-token: write`,
 `pull-requests: read`, and `security-events: write`. CodeQL on a private

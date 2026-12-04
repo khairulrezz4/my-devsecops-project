@@ -24,7 +24,7 @@ on:
         default: high
     secrets:
       gitleaks-license:
-        description: Required by Gitleaks for organization-owned repositories
+        description: Unused since the Gitleaks CLI replaced gitleaks-action; kept so existing callers do not break
         required: false
 
 permissions:
@@ -38,7 +38,6 @@ jobs:
     permissions:
       actions: read
       contents: read
-      pull-requests: read
       security-events: write
     steps:
       - name: Check out source
@@ -48,11 +47,26 @@ jobs:
           persist-credentials: false
 
       - name: Scan repository for secrets
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GITLEAKS_LICENSE: ${{ secrets['gitleaks-license'] }}
-          GITLEAKS_ENABLE_COMMENTS: 'false'
+          GITLEAKS_VERSION: 8.24.3
+          GITLEAKS_SHA256: 9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/gitleaks"
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$bin/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $bin/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$bin/gitleaks.tar.gz" -C "$bin" gitleaks
+          range=()
+          if [[ -n "$HEAD_SHA" ]]; then
+            # base..head stays valid when the pull request adds a root commit; first^..last does not.
+            range=(--log-opts="$BASE_SHA..$HEAD_SHA")
+          fi
+          "$bin/gitleaks" git --redact --verbose --no-banner --exit-code 1 "${range[@]}"
 
       - name: Initialize CodeQL
         if: inputs['codeql-languages'] != 'none'
