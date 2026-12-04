@@ -47,11 +47,11 @@ Never open `.env`, key, or credential files; record only that they changed.
 
 ## Write entry
 
-Get the time with `date -u -d '+8 hours' '+%F %H:%M MYT'`. Add one entry above
-the newest one:
+Get the time with `date -u -d '+8 hours' '+%d-%m-%Y %H:%M MYT'`. Add one entry
+above the newest one:
 
 ```markdown
-## YYYY-MM-DD HH:MM MYT - Short title
+## DD-MM-YYYY HH:MM MYT - Short title
 
 - What changed, in one line.
 ```

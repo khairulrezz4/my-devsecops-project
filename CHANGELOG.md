@@ -1,9 +1,18 @@
 # Changelog
 
-Every change to this repository adds an entry at the top, with the date, time in
-MYT (UTC+8), a title, and a bulleted description.
+Every change to this repository adds an entry at the top, with the date
+(`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
+description.
 
-## 2026-12-05 00:34 MYT - Run Gitleaks CLI instead of gitleaks-action
+## 05-12-2026 00:40 MYT - Use DD-MM-YYYY dates in changelog
+
+- Changelog headings now use `DD-MM-YYYY HH:MM MYT` (24-hour); all existing
+  entries converted.
+- `scripts/check_docs.py` accepts only the new format; `YYYY-MM-DD` headings
+  now fail the documentation check.
+- Updated `tests/test_check_docs.py` and `Changelog-agent` to match.
+
+## 05-12-2026 00:34 MYT - Run Gitleaks CLI instead of gitleaks-action
 
 - `gitleaks-action` scans `<first PR commit>^..<last PR commit>`; this failed
   on PR #5 because its first commit was a root commit with no parent. The next
@@ -16,7 +25,7 @@ MYT (UTC+8), a title, and a bulleted description.
 - Secret `gitleaks-license` is now unused; it stays declared so existing
   callers do not break. README and mapping guide updated.
 
-## 2026-12-05 00:24 MYT - Simplify mapping guide diagrams
+## 05-12-2026 00:24 MYT - Simplify mapping guide diagrams
 
 - Replaced the operational flowchart in `MAPPING-GUIDE.md` with a short deploy
   decision diagram; manual gaps stay in the stage table and section 8.
@@ -26,7 +35,7 @@ MYT (UTC+8), a title, and a bulleted description.
   input, stage, and artifact sections already state the same facts.
 - All remaining diagrams are vertical (`flowchart TD`).
 
-## 2026-12-05 00:17 MYT - Add dependency scanning and gate
+## 05-12-2026 00:17 MYT - Add dependency scanning and gate
 
 - Added job `dependencies` to `reusable-security.yml`: dependency review on
   pull requests, and OSV-Scanner (image pinned by digest) on every event.
@@ -38,7 +47,7 @@ MYT (UTC+8), a title, and a bulleted description.
 - New job permissions: `actions: read`, `contents: read`,
   `security-events: write`, already granted by callers. Guide updated.
 
-## 2026-12-05 00:07 MYT - Add deploy branch guard and weekly schedule
+## 05-12-2026 00:07 MYT - Add deploy branch guard and weekly schedule
 
 - Added orchestrator input `deploy-branches` (exact refs, default
   `refs/heads/main`); `initialization` outputs `deploy-allowed` and `cd`
@@ -49,31 +58,31 @@ MYT (UTC+8), a title, and a bulleted description.
   public repositories.
 - No permission changes. Mapping guide sections 2, 3, 5, 6, and 8 updated.
 
-## 2026-12-04 23:45 MYT - Simplify DevSecOps architecture diagram
+## 04-12-2026 23:45 MYT - Simplify DevSecOps architecture diagram
 
 - Reduced the diagram to stages and their order.
 - Moved controls and gaps into a table below it.
 - Documentation only.
 
-## 2026-12-04 23:44 MYT - Show Initialization Step first in diagrams
+## 04-12-2026 23:44 MYT - Show Initialization Step first in diagrams
 
 - Diagrams now lead with initialization and its YAML syntax check.
 - Marked the template format check as not implemented and listed it as a limit.
 - Documentation only.
 
-## 2026-12-04 23:43 MYT - Add DevSecOps architecture and operational flowchart
+## 04-12-2026 23:43 MYT - Add DevSecOps architecture and operational flowchart
 
 - Added both diagrams to section 2 of the mapping guide.
 - Marked manual and unimplemented stages with dashed boxes.
 - Documentation only.
 
-## 2026-12-04 23:42 MYT - Add Mermaid diagrams to mapping guide
+## 04-12-2026 23:42 MYT - Add Mermaid diagrams to mapping guide
 
 - Added call chain, data flow, detailed stage, and artifact diagrams.
 - Replaced the text call chain with a diagram.
 - Documentation only.
 
-## 2026-12-04 23:41 MYT - Add documentation check and structure Changelog-agent
+## 04-12-2026 23:41 MYT - Add documentation check and structure Changelog-agent
 
 - Added `scripts/check_docs.py` and `tests/test_check_docs.py`.
 - The self-test now fails on a malformed changelog or stale guide file map.
@@ -81,14 +90,14 @@ MYT (UTC+8), a title, and a bulleted description.
   3-run verification loop.
 - No workflow or permission changes.
 
-## 2026-12-04 23:40 MYT - Add Changelog-agent
+## 04-12-2026 23:40 MYT - Add Changelog-agent
 
 - Added `.claude/agents/Changelog-agent.md` to maintain the changelog and
   mapping guide.
 - The agent has `Bash` access, limited by instruction to read-only `git` and
   `date`.
 
-## 2026-12-04 23:37 MYT - Add DevSecOps mapping guide and changelog
+## 04-12-2026 23:37 MYT - Add DevSecOps mapping guide and changelog
 
 - Added `GUIDE/DEVSECOPS/MAPPING-GUIDE.md` as the source of truth for the
   reusable workflow wiring.
