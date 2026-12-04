@@ -11,7 +11,7 @@ CHANGELOG = Path("CHANGELOG.md")
 GUIDE = Path("GUIDE/DEVSECOPS/MAPPING-GUIDE.md")
 HEADING = re.compile(r"^## (\d{2}-\d{2}-\d{4} \d{2}:\d{2}) MYT - \S.*$")
 TABLE_PATH = re.compile(r"^\| `([^`]+)` \|")
-MAPPED_DIRECTORIES = (".github/workflows", "scripts")
+MAPPED_PATTERNS = (".github/workflows/*", ".github/actions/*/*", "scripts/*")
 MAPPED_SUFFIXES = {".yml", ".yaml", ".py"}
 
 
@@ -51,8 +51,8 @@ def check_guide(text: str, root: Path) -> list[str]:
     if not mapped:
         return ["guide file map is missing or empty"]
     errors = [f"guide maps a missing path: {p}" for p in sorted(mapped) if not (root / p).exists()]
-    for directory in MAPPED_DIRECTORIES:
-        for path in sorted((root / directory).glob("*")):
+    for pattern in MAPPED_PATTERNS:
+        for path in sorted(root.glob(pattern)):
             name = path.relative_to(root).as_posix()
             if path.suffix in MAPPED_SUFFIXES and name not in mapped:
                 errors.append(f"guide file map does not list: {name}")

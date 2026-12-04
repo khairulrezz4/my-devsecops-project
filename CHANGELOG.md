@@ -4,6 +4,18 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 07:53 MYT - Move step logic into composite actions
+
+- Added 15 composite actions, one folder each under `.github/actions/`; the
+  reusable workflows keep inputs, permissions, checkout and step order.
+- Removed the second checkout of pipeline scripts; actions run `scripts/` from
+  their own downloaded copy. CD and release share `verify-package`.
+- Actions are called by `$/` path: runner 2.336.0 or newer is required, and
+  GitHub Enterprise Server is not supported.
+- `validate_pipeline_references.py` accepts valid `$/` references;
+  `check_docs.py` requires every action in the guide file map; added tests.
+- Dependabot now also scans `.github/actions/*`; mapping guide updated.
+
 ## 05-12-2026 07:37 MYT - Add container image and release workflows
 
 - Added `reusable-container.yml`: builds a tracked `Dockerfile`, scans the
