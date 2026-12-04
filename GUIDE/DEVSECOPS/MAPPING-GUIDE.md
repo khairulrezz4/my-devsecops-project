@@ -45,7 +45,7 @@ flowchart LR
 | Initialization | `initialization` | YAML syntax, JSON, pinned references, configuration | Template format check |
 | Build and test | `ci` | Build, test, package SHA-256 | |
 | Security scan | `security`, `ghas-report` | Gitleaks, CodeQL, severity gate | Dependency scan, SBOM, provenance |
-| Deploy | `cd` | Opt-in, never on pull requests, environment rules, SHA-256 check | Monitoring, rollback |
+| Deploy | `cd` | Opt-in, branch guard, never on pull requests or schedules, environment rules, SHA-256 check | Monitoring, rollback |
 
 ### Operational flowchart
 
@@ -57,6 +57,7 @@ flowchart TD
     EV -->|"push to any branch"| INIT
     EV -->|"pull request to main,<br/>develop, release/**"| INIT
     EV -->|"manual dispatch"| INIT
+    EV -->|"weekly schedule"| INIT
 
     subgraph INIT["1. Initialization Step (always first)"]
         Y{"YAML syntax valid?"}
@@ -78,7 +79,9 @@ flowchart TD
     REVIEW -->|"merge creates a push"| EV
     PR -->|no| EN{"deploy-enabled?"}
     EN -->|no| DONE["Checks complete"]
-    EN -->|yes| ENV{"Environment rules allow?"}
+    EN -->|yes| BR{"Not a schedule and ref<br/>in deploy-branches?"}
+    BR -->|no| DONE
+    BR -->|yes| ENV{"Environment rules allow?"}
     ENV -->|no| BLOCK["Deployment blocked"]
     ENV -->|yes| DEPLOY["Verify package and deploy"]
     DEPLOY --> HEALTH{"Release healthy?<br/>(manual check)"}:::manual
@@ -90,8 +93,10 @@ flowchart TD
     classDef manual stroke-dasharray: 5 5
 ```
 
-With `deploy-enabled: true`, a push to **any** branch reaches `cd`. Only the
-environment's allowed branches and reviewers restrict it.
+With `deploy-enabled: true`, only a push or manual dispatch on a ref listed in
+`deploy-branches` (default `refs/heads/main`) reaches `cd`. Other refs skip
+`cd` with a notice; they do not fail the run. The environment's allowed
+branches and reviewers are a second layer.
 
 ### Call chain
 
@@ -111,6 +116,7 @@ flowchart TD
     INIT -->|needs| SEC["job: security"]
     CI -->|needs| CD["job: cd"]
     SEC -->|needs| CD
+    INIT -->|"needs: deploy-allowed"| CD
     CI -.->|calls| RCI["reusable-ci.yml<br/>job: ci"]
     SEC -.->|calls| RSEC["reusable-security.yml<br/>job: security"]
     RSEC -->|needs| GHAS["job: ghas-report"]
@@ -147,6 +153,7 @@ All inputs are declared on the orchestrator and passed through unchanged.
 | `deploy-enabled` | boolean | no | `false` | Orchestrator |
 | `deploy-environment` | string | for deployment | `''` | CD |
 | `deploy-script` | string | for deployment | `''` | CD |
+| `deploy-branches` | string | no | `refs/heads/main` | Initialization: comma-separated exact refs, no globs |
 
 | Secret | Required | Consumed by |
 | --- | --- | --- |
@@ -155,6 +162,7 @@ All inputs are declared on the orchestrator and passed through unchanged.
 | Output | Produced by | Consumed by |
 | --- | --- | --- |
 | `artifact-sha256` | `reusable-ci.yml` | CD input `artifact-sha256` |
+| `deploy-allowed` | Job `initialization` | Job `cd` condition |
 
 The orchestrator itself declares no outputs.
 
@@ -164,7 +172,8 @@ The orchestrator itself declares no outputs.
 flowchart LR
     IN["Caller inputs"] --> MAIN["Orchestrator"]
     SECRET["Secret: gitleaks-license"] --> MAIN
-    MAIN -->|"deploy-enabled, deploy-environment,<br/>deploy-script, artifact-path"| INIT["initialization"]
+    MAIN -->|"deploy-enabled, deploy-environment,<br/>deploy-script, deploy-branches,<br/>artifact-path"| INIT["initialization"]
+    INIT -->|"output: deploy-allowed"| CD
     MAIN -->|"runtime*, working-directory,<br/>install, build, test, skip-*,<br/>artifact-path, artifact-name"| CI["reusable-ci.yml"]
     MAIN -->|"codeql-languages, codeql-build-mode,<br/>codeql-severity-threshold,<br/>gitleaks-license"| SEC["reusable-security.yml"]
     MAIN -->|"artifact-name, deploy-script,<br/>deploy-environment"| CD["reusable-cd.yml"]
@@ -192,13 +201,18 @@ The caller job must grant the full first row, even when deployment is disabled.
 
 1. Checks out the application source, then the pipeline tooling, which is moved
    to `$RUNNER_TEMP/dso`.
-2. If `deploy-enabled`, requires `deploy-environment`, `deploy-script`, and
-   `artifact-path`.
-3. Parses every tracked `.yml` and `.yaml` under `.github/`.
-4. Validates tracked JSON under `.github/`. Checks that `uses:` references in
+2. If `deploy-enabled`, requires `deploy-environment`, `deploy-script`,
+   `artifact-path`, and at least one `deploy-branches` entry in the form
+   `refs/heads/<name>` or `refs/tags/<name>`.
+3. If `deploy-enabled`, sets output `deploy-allowed` to `true` only when the
+   event is not `pull_request`, `pull_request_target`, or `schedule` and
+   `github.ref` exactly matches a `deploy-branches` entry. Otherwise it writes
+   the reason to the job summary.
+4. Parses every tracked `.yml` and `.yaml` under `.github/`.
+5. Validates tracked JSON under `.github/`. Checks that `uses:` references in
    YAML under `.github/` or `test/` are pinned to a full SHA (images to a
    digest) and that remote commits exist.
-5. Requires both files in `.github/pipeline/` with `version: 1`.
+6. Requires both files in `.github/pipeline/` with `version: 1`.
 
 The application repository's own workflows are checked too. Any floating
 reference fails the run. The `@REPLACE_WITH_RELEASE_SHA` placeholder is
@@ -227,8 +241,9 @@ skipped and Gitleaks still runs.
 
 ### cd
 
-Runs only when `deploy-enabled` is true, `ci` and `security` succeed, and the
-event is not `pull_request` or `pull_request_target`.
+Runs only when `deploy-enabled` is true, `deploy-allowed` is `true`, `ci` and
+`security` succeed, and the event is not `pull_request`,
+`pull_request_target`, or `schedule`.
 
 1. Binds to the GitHub environment. One deployment per environment at a time.
 2. Requires `deploy-script` to be a tracked regular `.sh` file inside the
@@ -249,9 +264,10 @@ flowchart TD
 
     subgraph INIT["initialization"]
         I1["Check out source and tooling"] --> I2{"deploy-enabled?"}
-        I2 -->|yes| I3["Require environment, script, artifact-path"]
+        I2 -->|yes| I3["Require environment, script,<br/>artifact-path, deploy-branches"]
+        I3 --> IG["Set deploy-allowed from<br/>event and deploy-branches"]
         I2 -->|no| I4["Parse YAML under .github"]
-        I3 --> I4
+        IG --> I4
         I4 -.-> IT["Check template format<br/>(not implemented)"]:::manual
         IT -.-> I5
         I4 --> I5["Validate JSON and pinned references"]
@@ -286,7 +302,7 @@ flowchart TD
     S3 -->|yes| J
     G3 -->|pass| J
     G3 -->|fail| STOP["Pipeline fails"]
-    C6 --> J{"ci and security succeeded,<br/>deploy-enabled,<br/>not a pull request?"}
+    C6 --> J{"ci and security succeeded,<br/>deploy-enabled, deploy-allowed,<br/>not a pull request or schedule?"}
     J -->|no| END["No deployment"]
     J -->|yes| D1
 
@@ -311,11 +327,15 @@ if the environment is configured to require it.
 
 ## 6. Artifacts
 
-| Name | Produced by | Consumed by |
-| --- | --- | --- |
-| `artifact-name` input | `ci` | `deploy` |
-| `codeql-sarif` | `security` | `ghas-report` |
-| `ghas-report` | `ghas-report` | People |
+| Name | Produced by | Consumed by | Retention |
+| --- | --- | --- | --- |
+| `artifact-name` input | `ci` | `deploy` | 7 days |
+| `codeql-sarif` | `security` | `ghas-report` | 1 day |
+| `ghas-report` | `ghas-report` | People | 1 day |
+
+On a public repository any signed-in user can download artifacts. `codeql-sarif`
+and `ghas-report` list unfixed findings, so they are kept for 1 day only. This
+is an accepted risk; the Security tab remains the restricted view.
 
 ```mermaid
 sequenceDiagram
@@ -356,8 +376,10 @@ sequenceDiagram
   `.github/templates/pipeline_dso.yaml`.
 - The JSON files do not drive anything. `buildCommand`, `branchPatterns`,
   `deployCommand`, and `requiresApproval` are neither executed nor enforced.
-- Branch restrictions and approvals for deployment come only from the GitHub
-  environment settings.
+- `deploy-branches` matches exact refs only. Approvals for deployment come
+  only from the GitHub environment settings.
+- The weekly schedule in the caller template runs every check but never
+  deploys.
 - Direct pushes are blocked only by repository rulesets.
 - `codeql-sarif` and `ghas-report` are fixed artifact names. Calling the
   orchestrator more than once in one run (matrix or monorepo) is expected to

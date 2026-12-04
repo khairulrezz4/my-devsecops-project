@@ -18,6 +18,8 @@ on:
   push:
     branches:
       - '**'
+  schedule:
+    - cron: '0 3 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -49,3 +51,4 @@ jobs:
       deploy-enabled: false
       deploy-environment: ''
       deploy-script: ''
+      deploy-branches: refs/heads/main
