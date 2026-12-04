@@ -1,0 +1,86 @@
+name: Reusable Release
+
+on:
+  workflow_call:
+    inputs:
+      artifact-name:
+        description: Build artifact to publish
+        required: false
+        type: string
+        default: build-artifact
+      artifact-sha256:
+        description: Expected SHA-256 of the package, from the CI job
+        required: true
+        type: string
+      asset-name:
+        description: File name of the zip attached to the release, such as app.zip
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Validate inputs
+        env:
+          ASSET_NAME: ${{ inputs['asset-name'] }}
+          EXPECTED_SHA256: ${{ inputs['artifact-sha256'] }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != "push" || "$REF" != refs/tags/* ]]; then
+            echo "::error::Releases run only on a tag push."
+            exit 1
+          fi
+          if [[ ! "$ASSET_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$ ]]; then
+            echo "::error::asset-name must be a plain file name ending in .zip."
+            exit 1
+          fi
+          if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::artifact-sha256 must be a SHA-256 hex digest."
+            exit 1
+          fi
+
+      - name: Download build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs['artifact-name'] }}
+          path: ${{ runner.temp }}/download
+
+      - name: Verify package and build release asset
+        env:
+          ASSET_NAME: ${{ inputs['asset-name'] }}
+          EXPECTED_SHA256: ${{ inputs['artifact-sha256'] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/download/package.tar.gz"
+          echo "$EXPECTED_SHA256  $package" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/artifact" "$RUNNER_TEMP/release"
+          tar -xzf "$package" -C "$RUNNER_TEMP/artifact"
+          (cd "$RUNNER_TEMP/artifact" && zip -qr -X "$RUNNER_TEMP/release/$ASSET_NAME" .)
+          (cd "$RUNNER_TEMP/release" && sha256sum -- "$ASSET_NAME" > "$ASSET_NAME.sha256")
+
+      - name: Create release
+        env:
+          ASSET_NAME: ${{ inputs['asset-name'] }}
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- \
+            "$RUNNER_TEMP/release/$ASSET_NAME" "$RUNNER_TEMP/release/$ASSET_NAME.sha256"

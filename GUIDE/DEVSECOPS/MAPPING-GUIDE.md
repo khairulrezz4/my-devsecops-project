@@ -13,6 +13,8 @@ the actual behavior: fix whichever is wrong in the same change.
 | `.github/workflows/reusable-ci.yml` | Build, test, package | Orchestrator job `ci` |
 | `.github/workflows/reusable-security.yml` | Secret scan, CodeQL, dependency scan, severity gates | Orchestrator job `security` |
 | `.github/workflows/reusable-cd.yml` | Verify package and deploy | Orchestrator job `cd` |
+| `.github/workflows/reusable-container.yml` | Build, scan, and push a container image to GHCR | Application caller job, optional |
+| `.github/workflows/reusable-release.yml` | Verify package and publish it as a GitHub release asset | Application caller job, optional |
 | `.github/workflows/ci.yml` | Self-test of this repository | Push, pull request, manual |
 | `scripts/validate_pipeline_references.py` | JSON syntax and pinned `uses:` check | Job `initialization` |
 | `scripts/validate_pipeline_config.py` | JSON schema check | Job `initialization` |
@@ -91,6 +93,8 @@ flowchart TD
     CI --> CD["cd: reusable-cd.yml"]
     SEC --> CD
     UNIT -.->|runs| TESTS["tests/"]
+    CALLER -->|"optional job, needs: devsecops"| IMG["reusable-container.yml"]
+    CALLER -->|"optional job, needs: devsecops"| REL["reusable-release.yml"]
 ```
 
 Arrows are `needs:`. `cd` also needs the `deploy-allowed` output of
@@ -100,6 +104,11 @@ Arrows are `needs:`. `cd` also needs the `deploy-allowed` output of
 workflows by `./` path, so they come from the same commit as the orchestrator.
 Scripts are checked out from `job.workflow_repository` at `job.workflow_sha`,
 so they match that commit too. Application repositories do not copy scripts.
+
+`reusable-container.yml` and `reusable-release.yml` are called directly by
+application caller jobs that need the `devsecops` job, so they run only after
+every check passes. They sit outside the orchestrator so that only callers who
+publish grant `packages: write` or `contents: write`.
 
 ## 3. Input mapping
 
@@ -132,10 +141,26 @@ All inputs are declared on the orchestrator and passed through unchanged.
 
 | Output | Produced by | Consumed by |
 | --- | --- | --- |
-| `artifact-sha256` | `reusable-ci.yml` | CD input `artifact-sha256` |
+| `artifact-sha256` | `reusable-ci.yml`, re-exported by the orchestrator | CD and release input `artifact-sha256` |
 | `deploy-allowed` | Job `initialization` | Job `cd` condition |
+| `image` | `reusable-container.yml` | Caller; pushed reference with digest, empty when not pushed |
 
-The orchestrator itself declares no outputs.
+### reusable-container.yml inputs
+
+| Input | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `context` | string | yes | | Relative path; must hold a tracked `Dockerfile` |
+| `image-name` | string | yes | | Pushed as `ghcr.io/<owner>/<repository>/<image-name>`, lowercased |
+| `push` | boolean | no | `false` | Ignored on pull requests and schedules |
+| `severity-threshold` | string | no | `high` | Trivy gate: `low`, `medium`, `high`, or `critical` |
+
+### reusable-release.yml inputs
+
+| Input | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `artifact-name` | string | no | `build-artifact` | Same value as the orchestrator call |
+| `artifact-sha256` | string | yes | | Orchestrator output `artifact-sha256` |
+| `asset-name` | string | yes | | Plain file name ending in `.zip` |
 
 ## 4. Permissions
 
@@ -150,6 +175,11 @@ Workflow-level default is `contents: read` everywhere.
 | `ghas-report` | | read | | | |
 | `dependencies` | read | read | | | write |
 | `cd` / `deploy` | read | read | write | | |
+
+| Job | Permissions |
+| --- | --- |
+| `reusable-container.yml` caller job and `image` | `contents: read`, `packages: write` |
+| `reusable-release.yml` caller job and `release` | `actions: read`, `contents: write` |
 
 The caller job must grant the full first row, even when deployment is disabled.
 
@@ -235,6 +265,26 @@ No secrets are passed to CD. The script should use OIDC for credentials.
 Any failed step stops its job. Environment approval applies only if the
 environment is configured to require it.
 
+### image (reusable-container.yml)
+
+1. Requires `context` to hold a tracked regular `Dockerfile` and validates the
+   other inputs.
+2. Builds with the plain Docker CLI, labelled with the source repository and
+   commit.
+3. Trivy, pinned by digest, scans the saved image for vulnerabilities at or
+   above `severity-threshold`. Findings or a scanner error fail the job. The
+   JSON results are uploaded as artifact `trivy-results`.
+4. If `push` is true and the event is not a pull request or schedule, logs in
+   with `GITHUB_TOKEN` and pushes tags `sha-<commit>` and the sanitized ref
+   name, then logs out. Output `image` is the pushed digest reference.
+
+### release (reusable-release.yml)
+
+1. Fails unless the event is a tag push.
+2. Downloads the package, verifies its SHA-256, and zips its contents.
+3. Creates a release for the tag with generated notes and attaches the zip and
+   its `.sha256` file. It fails if the release already exists.
+
 ## 6. Artifacts
 
 | Name | Produced by | Consumed by | Retention |
@@ -242,10 +292,12 @@ environment is configured to require it.
 | `artifact-name` input | `ci` | `deploy` | 7 days |
 | `codeql-sarif` | `security` | `ghas-report` | 1 day |
 | `ghas-report` | `ghas-report` | People | 1 day |
+| `trivy-results` | `image` | People | 1 day |
 
-On a public repository any signed-in user can download artifacts. `codeql-sarif`
-and `ghas-report` list unfixed findings, so they are kept for 1 day only. This
-is an accepted risk; the Security tab remains the restricted view.
+On a public repository any signed-in user can download artifacts.
+`codeql-sarif`, `ghas-report`, and `trivy-results` list unfixed findings, so
+they are kept for 1 day only. This is an accepted risk; the Security tab
+remains the restricted view.
 
 ## 7. Onboard an application
 
@@ -259,6 +311,12 @@ is an accepted risk; the Security tab remains the restricted view.
 7. Before enabling deployment, create the GitHub environment with required
    reviewers and allowed branches. A missing environment is created without
    protection.
+8. Optional: to publish an image or a release, add a caller job that
+   `needs: devsecops` and calls `reusable-container.yml` or
+   `reusable-release.yml` at the same SHA, with the permissions in section 4.
+   For releases, add `tags` to the caller's `push` trigger and gate the job on
+   `startsWith(github.ref, 'refs/tags/')`. A package pushed for the first time
+   is private; make it public in the package settings if users pull it.
 
 ## 8. Limits to know
 
@@ -277,7 +335,13 @@ is an accepted risk; the Security tab remains the restricted view.
   collide.
 - An approval that outlasts the 7-day retention leaves no package to deploy.
 - CodeQL on a private repository needs a GitHub code security license.
-- SBOM and artifact provenance are not implemented.
+- SBOM and artifact provenance are not implemented, for packages or images.
+- `trivy-results` is a fixed artifact name: one `reusable-container.yml` call
+  per run.
+- Image pushes reuse tags: the ref-name tag moves to the newest commit. Pull
+  by `sha-<commit>` tag or digest for a fixed image.
+- Nothing self-tests `reusable-container.yml` or `reusable-release.yml` in
+  `ci.yml`.
 - OSV-Scanner only reads manifests and lockfiles it recognizes. A repository
   without one gets no dependency scan, only a notice.
 - On pull requests the OSV gate reports only, so a newly disclosed
