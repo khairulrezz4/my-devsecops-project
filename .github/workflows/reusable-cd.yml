@@ -1,0 +1,83 @@
+name: Reusable CD
+
+on:
+  workflow_call:
+    inputs:
+      artifact-name:
+        description: Build artifact to download before deployment
+        required: false
+        type: string
+        default: build-artifact
+      artifact-sha256:
+        description: Expected SHA-256 of the package, from the CI job
+        required: true
+        type: string
+      deploy-script:
+        description: Tracked .sh file in the application repository that deploys
+        required: true
+        type: string
+      deploy-environment:
+        description: Protected GitHub environment for deployment
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs['deploy-environment'] }}
+    concurrency:
+      group: deploy-${{ inputs['deploy-environment'] }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate deployment script
+        env:
+          DEPLOY_SCRIPT: ${{ inputs['deploy-script'] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$DEPLOY_SCRIPT" =~ ^[A-Za-z0-9_.][A-Za-z0-9._/-]*\.sh$ || "$DEPLOY_SCRIPT" == *..* ]]; then
+            echo "::error::deploy-script must be a relative .sh path inside the repository."
+            exit 1
+          fi
+          if [[ -L "$DEPLOY_SCRIPT" ]] || ! git ls-files --error-unmatch -- "$DEPLOY_SCRIPT" >/dev/null; then
+            echo "::error::deploy-script must be a tracked regular file."
+            exit 1
+          fi
+
+      - name: Download build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs['artifact-name'] }}
+          path: ${{ runner.temp }}/download
+
+      - name: Verify and unpack build package
+        env:
+          EXPECTED_SHA256: ${{ inputs['artifact-sha256'] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/download/package.tar.gz"
+          echo "$EXPECTED_SHA256  $package" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/artifact"
+          tar -xzf "$package" -C "$RUNNER_TEMP/artifact"
+
+      - name: Deploy verified build package
+        env:
+          ARTIFACT_PATH: ${{ runner.temp }}/artifact
+          DEPLOY_SCRIPT: ${{ inputs['deploy-script'] }}
+        shell: bash
+        run: bash -- "$DEPLOY_SCRIPT"

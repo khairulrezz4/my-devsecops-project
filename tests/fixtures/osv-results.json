@@ -1,0 +1,36 @@
+{
+  "results": [
+    {
+      "source": {"path": "/src/requirements.txt", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "example-high", "version": "1.0.0", "ecosystem": "PyPI"},
+          "vulnerabilities": [
+            {"id": "TEST-HIGH-1", "aliases": ["TEST-CVE-1"]}
+          ],
+          "groups": [
+            {"ids": ["TEST-HIGH-1"], "aliases": ["TEST-CVE-1", "TEST-HIGH-1"], "max_severity": "8.6"}
+          ]
+        },
+        {
+          "package": {"name": "example-moderate", "version": "2.0.0", "ecosystem": "PyPI"},
+          "vulnerabilities": [
+            {"id": "TEST-MODERATE-1", "aliases": []}
+          ],
+          "groups": [
+            {"ids": ["TEST-MODERATE-1"], "aliases": ["TEST-MODERATE-1"], "max_severity": "5.4"}
+          ]
+        },
+        {
+          "package": {"name": "example-label", "version": "3.0.0", "ecosystem": "PyPI"},
+          "vulnerabilities": [
+            {"id": "TEST-LABEL-1", "aliases": [], "database_specific": {"severity": "CRITICAL"}}
+          ],
+          "groups": [
+            {"ids": ["TEST-LABEL-1"], "aliases": ["TEST-LABEL-1"], "max_severity": ""}
+          ]
+        }
+      ]
+    }
+  ]
+}
