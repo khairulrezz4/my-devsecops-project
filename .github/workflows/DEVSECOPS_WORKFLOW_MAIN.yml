@@ -95,6 +95,10 @@ on:
       gitleaks-license:
         description: Required by Gitleaks for organization-owned repositories
         required: false
+    outputs:
+      artifact-sha256:
+        description: SHA-256 of the uploaded package, empty without artifact-path
+        value: ${{ jobs.ci.outputs['artifact-sha256'] }}
 
 permissions:
   contents: read
