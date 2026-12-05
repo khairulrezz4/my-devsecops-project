@@ -4,6 +4,27 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 08:51 MYT - Add commit and pull request writer agents
+
+- Added `write-commit-agent`: drafts a commit title and bullet-point body.
+- Added `write-pr-agent`: drafts a pull request title, summary, and bullets.
+- Titles start with `Update:`, `Feature:`, `Fix:`, or `Remove:`.
+- Each has a harness contract, verify loop with exit test, context order, and
+  example.
+- Both are instructed to draft text only: no commit, push, or pull request.
+
+## 05-12-2026 08:43 MYT - Add DevSecOps workflow agent
+
+- Moved the DevSecOps Workflow Engineer agent from `.github/agents/` to
+  `.claude/agents/`; it is now a Claude Code agent only.
+- It reads the mapping guide, asks what the repository does not answer, and
+  follows guide section 9.
+- The agent must get approval before it widens permissions, adds secrets,
+  weakens a gate, or changes deployment, and it never commits or pushes. These
+  are instructions, not enforced controls.
+- Adapted parts of the MIT-licensed `github/awesome-copilot` GitHub Actions
+  Expert; the notice is in the agent file.
+
 ## 05-12-2026 08:30 MYT - Add opt-in ignore-unfixed to container scan
 
 - `reusable-container.yml` takes a new boolean input `ignore-unfixed`
