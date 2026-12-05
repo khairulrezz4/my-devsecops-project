@@ -2,6 +2,7 @@
 name: write-commit-agent
 description: Use to write a commit title and body for the current changes. Drafts the message only; never commits.
 tools: Read, Grep, Glob, Bash
+model: haiku
 ---
 
 # write-commit-agent
