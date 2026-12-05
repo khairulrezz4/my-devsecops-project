@@ -4,6 +4,18 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 22:17 MYT - Add planner, executor, and verifier pipeline agents
+
+- Added `.claude/agents/pipeline-planner.md` (Opus 5.5, medium effort,
+  read-only): plans a pipeline change and lists its security impact.
+- Added `pipeline-executor` (Sonnet 5.5, high effort): applies an approved plan
+  and runs the tests; it never commits, pushes, or widens access.
+- Added `pipeline-verifier` (Haiku 5.5): checks scope, tests, docs, YAML lint,
+  pins, and weakened gates; a check that cannot run is blocked.
+- `CLAUDE.md` runs them as a loop: the user approves the plan, failures go
+  back to the executor for at most 3 rounds, and `blocked`, `repeat`, or a
+  third failure escalates to the user. No permission, secret, or gate changed.
+
 ## 05-12-2026 22:10 MYT - Document local checks that differ from CI
 
 - `.github/copilot-instructions.md` adds the hash-pinned test install, notes
