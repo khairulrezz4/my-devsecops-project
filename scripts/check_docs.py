@@ -36,7 +36,7 @@ def check_changelog(text: str) -> list[str]:
         except ValueError:
             stamp = None
         if stamp is None:
-            errors.append(f"invalid heading: {heading}")
+            errors.append(f"invalid heading, want '## DD-MM-YYYY HH:MM MYT - Title': {heading}")
             continue
         if previous and stamp > previous:
             errors.append(f"entry is not newest first: {heading}")
