@@ -21,6 +21,11 @@ on:
         required: false
         type: string
         default: high
+      ignore-unfixed:
+        description: Pass the Trivy gate when every finding has no released fix; findings stay in trivy-results
+        required: false
+        type: boolean
+        default: false
     outputs:
       image:
         description: Pushed image reference with digest, empty when not pushed
@@ -51,6 +56,7 @@ jobs:
           context: ${{ inputs['context'] }}
           image-name: ${{ inputs['image-name'] }}
           severity-threshold: ${{ inputs['severity-threshold'] }}
+          ignore-unfixed: ${{ inputs['ignore-unfixed'] }}
           local-tag: local/scan:${{ github.sha }}
 
       - name: Push image to GHCR

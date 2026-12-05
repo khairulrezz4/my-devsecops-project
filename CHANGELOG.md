@@ -4,6 +4,17 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 08:30 MYT - Add opt-in ignore-unfixed to container scan
+
+- `reusable-container.yml` takes a new boolean input `ignore-unfixed`
+  (default `false`), passed to `build-scan-image`.
+- When it is `true`, the Trivy gate passes only if every finding at or above
+  `severity-threshold` has no released fix; any fixable finding still fails
+  the job, and a warning is logged when unfixed findings are passed.
+- Trivy still scans without `--ignore-unfixed`, so `trivy-results` keeps the
+  unfixed findings for review.
+- Mapping guide updated: container inputs and image stage behavior.
+
 ## 05-12-2026 07:53 MYT - Move step logic into composite actions
 
 - Added 15 composite actions, one folder each under `.github/actions/`; the
