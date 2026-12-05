@@ -15,7 +15,7 @@ the actual behavior: fix whichever is wrong in the same change.
 | `.github/workflows/reusable-cd.yml` | Verify package and deploy | Orchestrator job `cd` |
 | `.github/workflows/reusable-container.yml` | Build, scan, and push a container image to GHCR | Application caller job, optional |
 | `.github/workflows/reusable-release.yml` | Verify package and publish it as a GitHub release asset | Application caller job, optional |
-| `.github/workflows/ci.yml` | Self-test of this repository | Push, pull request, manual |
+| `.github/workflows/ci.yml` | Self-test of this repository; pull requests also need a `CHANGELOG.md` entry | Push, pull request, manual |
 | `.github/actions/validate-pipeline/action.yml` | Composite: YAML, JSON, pinned reference and configuration checks | Job `initialization` |
 | `.github/actions/deploy-guard/action.yml` | Composite: Deployment input validation and branch guard | Job `initialization` |
 | `.github/actions/validate-ci-inputs/action.yml` | Composite: CI input validation | `reusable-ci.yml` |
@@ -36,12 +36,14 @@ the actual behavior: fix whichever is wrong in the same change.
 | `scripts/codeql_report.py` | HTML and PDF report from SARIF | Job `ghas-report` |
 | `scripts/codeql_gate.py` | Severity gate | Job `ghas-report` |
 | `scripts/dependency_gate.py` | Dependency severity gate from OSV-Scanner JSON | Job `dependencies` |
-| `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py`, Changelog-agent |
+| `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py` |
 | `.github/pipeline/build-list.json` | Build intent (schema-checked only) | Job `initialization` |
 | `.github/pipeline/deployment-targets.json` | Environment intent (schema-checked only) | Job `initialization` |
 | `tests/test_scripts.py` | Tests for the gates and reference check | `ci.yml` job `scripts` |
 | `tests/fixtures/osv-results.json` | Synthetic OSV-Scanner results for the dependency gate tests | `tests/test_scripts.py` |
 | `tests/test_check_docs.py` | Tests for the document check, including this repository's documents | `ci.yml` job `scripts` |
+| `tests/test_policy.py` | Workflow, template, script, and guide rules formerly kept as agent prose | `ci.yml` job `scripts` |
+| `tests/requirements.txt` | Hash-pinned PyYAML for the policy tests | `ci.yml` job `scripts` |
 | `POC/python/` | Sample application used by the self-test | `ci.yml` job `pipeline` |
 | `.github/dependabot.yml` | Weekly action updates, 7-day cooldown | Dependabot |
 
@@ -344,7 +346,8 @@ remains the restricted view.
 
 ## 8. Limits to know
 
-- The YAML check is a syntax parse only, not a lint.
+- The YAML check in the pipeline is a syntax parse only. `tests/test_policy.py`
+  checks this repository's workflows, not an application's.
 - `$/` action references need runner 2.336.0 or newer and are not available on
   GitHub Enterprise Server.
 - Nothing checks that an application's pipeline follows
@@ -387,7 +390,10 @@ remains the restricted view.
    orchestrator, pass it through, and update section 3.
 3. When a job needs a new permission, grant it on the job, the orchestrator
    call, the caller template, and `ci.yml`. Update section 4.
-4. Run `python -m unittest discover -s tests -v`.
-5. Update this guide and `CHANGELOG.md` in the same change, then run
-   `python scripts/check_docs.py`.
+4. Update this guide and `CHANGELOG.md` in the same change.
+5. Run `python -m unittest discover -s tests -v`. `tests/test_policy.py`
+   fails when sections 3 and 4 drift from the workflows, and on unpinned
+   references, `${{ }}` in `run`, missing timeouts, broad permissions, or a
+   loosened gate default. On
+   pull requests, `ci.yml` also fails when `CHANGELOG.md` is unchanged.
 6. Merge by pull request, then move callers to the new reviewed SHA.

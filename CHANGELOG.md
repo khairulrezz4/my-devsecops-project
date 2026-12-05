@@ -4,6 +4,17 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 09:38 MYT - Replace agent prose with policy tests
+
+- Added `tests/test_policy.py`: permissions, triggers, timeouts, `run` blocks,
+  pins, caller template, guide tables, and gate defaults now fail the tests.
+- `ci.yml` installs hash-pinned PyYAML and, on pull requests, fails when
+  `CHANGELOG.md` is unchanged. No permission or secret changed.
+- Removed `GUIDES/`, `.github/guardrails.md`, `devsecops-workflow-engineer`,
+  `Changelog-agent`, and their notice; the mapping guide and tests cover them.
+- `.github/copilot-instructions.md` keeps only rules tests cannot check; a
+  blinded ablation showed its security rules prevent gate weakening.
+
 ## 05-12-2026 09:04 MYT - Load DevSecOps agent context on demand
 
 - `devsecops-workflow-engineer` is described for pipeline changes only.
