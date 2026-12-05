@@ -4,6 +4,14 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 09:04 MYT - Load DevSecOps agent context on demand
+
+- `devsecops-workflow-engineer` is described for pipeline changes only.
+- It reads mapping guide sections and `GUIDES/` files by task, not in full.
+- Added caller template rules for `pipeline_dso.yaml`.
+- Moved the MIT notice to `.claude/THIRD_PARTY_NOTICES.md`; permissions,
+  approvals, and gate rules are unchanged.
+
 ## 05-12-2026 09:00 MYT - Ignore local Claude Code settings
 
 - Added `.claude/settings.local.json` to `.gitignore`; it holds per-machine
