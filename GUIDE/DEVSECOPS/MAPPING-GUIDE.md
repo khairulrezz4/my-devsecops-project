@@ -36,12 +36,14 @@ the actual behavior: fix whichever is wrong in the same change.
 | `scripts/codeql_report.py` | HTML and PDF report from SARIF | Job `ghas-report` |
 | `scripts/codeql_gate.py` | Severity gate | Job `ghas-report` |
 | `scripts/dependency_gate.py` | Dependency severity gate from OSV-Scanner JSON | Job `dependencies` |
+| `scripts/check_caller.py` | Checks an application's calls to the central workflows at the pinned SHA | `tests/test_check_caller.py` |
 | `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py` |
 | `.github/pipeline/build-list.json` | Build intent (schema-checked only) | Job `initialization` |
 | `.github/pipeline/deployment-targets.json` | Environment intent (schema-checked only) | Job `initialization` |
 | `tests/test_scripts.py` | Tests for the gates and reference check | `ci.yml` job `scripts` |
 | `tests/fixtures/osv-results.json` | Synthetic OSV-Scanner results for the dependency gate tests | `tests/test_scripts.py` |
 | `tests/test_check_docs.py` | Tests for the document check, including this repository's documents | `ci.yml` job `scripts` |
+| `tests/test_check_caller.py` | Tests for the caller check | `ci.yml` job `scripts` |
 | `tests/test_policy.py` | Workflow, template, script, and guide rules formerly kept as agent prose | `ci.yml` job `scripts` |
 | `tests/requirements.txt` | Hash-pinned PyYAML for the policy tests | `ci.yml` job `scripts` |
 | `POC/python/` | Sample application used by the self-test | `ci.yml` job `pipeline` |
@@ -63,7 +65,7 @@ flowchart TD
 | Stage | Job | Controls | Gaps (not implemented or manual) |
 | --- | --- | --- | --- |
 | Commit or pull request | | Branch ruleset (repository setting) | Planning and threat modelling |
-| Initialization | `initialization` | YAML syntax, JSON, pinned references, configuration | Template format check |
+| Initialization | `initialization` | YAML syntax, JSON, pinned references, configuration | Caller check runs manually (`scripts/check_caller.py`) |
 | Build and test | `ci` | Build, test, package SHA-256 | |
 | Security scan | `security`, `ghas-report`, `dependencies` | Gitleaks, CodeQL, dependency review, OSV-Scanner, severity gates | SBOM, provenance |
 | Deploy | `cd` | Opt-in, branch guard, never on pull requests or schedules, environment rules, SHA-256 check | Monitoring, rollback |
@@ -333,11 +335,13 @@ remains the restricted view.
 3. Replace `REPLACE_WITH_RELEASE_SHA` with a reviewed commit SHA.
 4. Set the inputs in section 3.
 5. Pin the application's own actions to full SHAs.
-6. Add a branch ruleset that requires pull requests on protected branches.
-7. Before enabling deployment, create the GitHub environment with required
+6. From this repository, run `python scripts/check_caller.py <app>` until it
+   passes. On success it lists the GitHub settings in steps 7 and 8.
+7. Add a branch ruleset that requires pull requests on protected branches.
+8. Before enabling deployment, create the GitHub environment with required
    reviewers and allowed branches. A missing environment is created without
    protection.
-8. Optional: to publish an image or a release, add a caller job that
+9. Optional: to publish an image or a release, add a caller job that
    `needs: devsecops` and calls `reusable-container.yml` or
    `reusable-release.yml` at the same SHA, with the permissions in section 4.
    For releases, add `tags` to the caller's `push` trigger and gate the job on
@@ -350,8 +354,8 @@ remains the restricted view.
   checks this repository's workflows, not an application's.
 - `$/` action references need runner 2.336.0 or newer and are not available on
   GitHub Enterprise Server.
-- Nothing checks that an application's pipeline follows
-  `.github/templates/pipeline_dso.yaml`.
+- `scripts/check_caller.py` runs only when someone runs it; the pipeline does
+  not check its own caller.
 - The JSON files do not drive anything. `buildCommand`, `branchPatterns`,
   `deployCommand`, and `requiresApproval` are neither executed nor enforced.
 - `deploy-branches` matches exact refs only. Approvals for deployment come

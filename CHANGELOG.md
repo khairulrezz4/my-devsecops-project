@@ -4,6 +4,15 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 09:53 MYT - Add application caller check
+
+- Added `scripts/check_caller.py <app>`: checks an application's calls to the
+  central workflows at the pinned SHA (inputs, permissions, pins, secrets,
+  pipeline JSON, `build-list.json` artifact) and lists manual GitHub settings.
+- Mapping guide section 7 adds the check as an onboarding step.
+- A blinded ablation found an onboarding agent added nothing over the check, so
+  no agent was added. No permission, secret, or gate changed.
+
 ## 05-12-2026 09:38 MYT - Replace agent prose with policy tests
 
 - Added `tests/test_policy.py`: permissions, triggers, timeouts, `run` blocks,
