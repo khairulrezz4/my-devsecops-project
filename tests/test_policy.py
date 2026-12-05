@@ -109,6 +109,13 @@ class WorkflowPolicyTests(unittest.TestCase):
                     elif path != TEMPLATE:
                         self.assertIsNone(check_target(target))
 
+    def test_steps_call_local_actions_by_root_path(self):
+        for path in WORKFLOWS + ACTIONS:
+            for owner, owner_steps in steps(load(path)):
+                for step in owner_steps:
+                    with self.subTest(f"{path.relative_to(ROOT)}:{owner}:{step.get('name')}"):
+                        self.assertFalse(str(step.get("uses", "")).startswith("./"), "a step's ./ resolves in the caller's checkout; use $/")
+
 
 class GateDefaultTests(unittest.TestCase):
     """Loosening a gate default must be a deliberate, reviewed edit to this test."""
