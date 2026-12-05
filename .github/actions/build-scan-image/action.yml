@@ -11,6 +11,9 @@ inputs:
   severity-threshold:
     description: low, medium, high, or critical
     required: true
+  ignore-unfixed:
+    description: true to pass the gate when every finding has no released fix
+    required: true
   local-tag:
     description: Local tag for the built image
     required: true
@@ -24,6 +27,7 @@ runs:
         CONTEXT: ${{ inputs['context'] }}
         IMAGE_NAME: ${{ inputs['image-name'] }}
         THRESHOLD: ${{ inputs['severity-threshold'] }}
+        IGNORE_UNFIXED: ${{ inputs['ignore-unfixed'] }}
       shell: bash
       run: |
         set -euo pipefail
@@ -46,6 +50,10 @@ runs:
           critical) severities=CRITICAL ;;
           *) echo "::error::severity-threshold must be low, medium, high, or critical."; exit 1 ;;
         esac
+        if [[ "$IGNORE_UNFIXED" != true && "$IGNORE_UNFIXED" != false ]]; then
+          echo "::error::ignore-unfixed must be true or false."
+          exit 1
+        fi
         echo "severities=$severities" >> "$GITHUB_OUTPUT"
 
     - name: Build image
@@ -64,6 +72,7 @@ runs:
     - name: Scan image with Trivy
       env:
         SEVERITIES: ${{ steps.inputs.outputs.severities }}
+        IGNORE_UNFIXED: ${{ inputs['ignore-unfixed'] }}
         TRIVY_IMAGE: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 # 0.77.0
       shell: bash
       run: |
@@ -80,6 +89,13 @@ runs:
         fi
         docker run --rm -v "$RUNNER_TEMP:/work" "$TRIVY_IMAGE" convert \
           --format table /work/trivy/results.json
+        if [[ "$status" == 3 && "$IGNORE_UNFIXED" == true ]]; then
+          fixable=$(jq '[.Results[]?.Vulnerabilities[]? | select((.FixedVersion // "") != "")] | length' "$out/results.json")
+          if [[ "$fixable" == 0 ]]; then
+            echo "::warning::Every finding at or above $SEVERITIES has no released fix; passing because ignore-unfixed is true."
+            status=0
+          fi
+        fi
         if [[ "$status" == 3 ]]; then
           echo "::error::Image has vulnerabilities at or above $SEVERITIES."
           exit 1

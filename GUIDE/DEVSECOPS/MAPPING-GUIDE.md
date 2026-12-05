@@ -174,6 +174,7 @@ All inputs are declared on the orchestrator and passed through unchanged.
 | `image-name` | string | yes | | Pushed as `ghcr.io/<owner>/<repository>/<image-name>`, lowercased |
 | `push` | boolean | no | `false` | Ignored on pull requests and schedules |
 | `severity-threshold` | string | no | `high` | Trivy gate: `low`, `medium`, `high`, or `critical` |
+| `ignore-unfixed` | boolean | no | `false` | Pass the gate when every finding has no released fix |
 
 ### reusable-release.yml inputs
 
@@ -292,8 +293,10 @@ environment is configured to require it.
 2. Builds with the plain Docker CLI, labelled with the source repository and
    commit.
 3. Trivy, pinned by digest, scans the saved image for vulnerabilities at or
-   above `severity-threshold`. Findings or a scanner error fail the job. The
-   JSON results are uploaded as artifact `trivy-results`.
+   above `severity-threshold`. Findings or a scanner error fail the job. With
+   `ignore-unfixed: true`, findings that have no released fix do not fail it;
+   any finding with a fix still does. The JSON results, unfixed findings
+   included, are uploaded as artifact `trivy-results`.
 4. If `push` is true and the event is not a pull request or schedule, logs in
    with `GITHUB_TOKEN` and pushes tags `sha-<commit>` and the sanitized ref
    name, then logs out. Output `image` is the pushed digest reference.
