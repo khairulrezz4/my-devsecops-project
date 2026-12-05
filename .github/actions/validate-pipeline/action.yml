@@ -1,26 +1,36 @@
+---
 name: Validate pipeline
-description: Check workflow YAML, JSON, pinned references and configuration in the checkout
+description: Check configuration, YAML lint, JSON and pinned references; needs Python 3.12
 
 runs:
   using: composite
   steps:
-    - name: Validate workflow YAML
+    - name: Validate pipeline configuration
+      shell: bash
+      run: python "$GITHUB_ACTION_PATH/../../../scripts/validate_pipeline_config.py"
+
+    - name: Lint pipeline YAML
       shell: bash
       run: |
         set -euo pipefail
-        mapfile -t workflow_files < <(git ls-files '.github/*.yml' '.github/*.yaml')
-        if (( ${#workflow_files[@]} == 0 )); then
+        mapfile -t yaml_files < <(git ls-files '.github/*.yml' '.github/*.yaml')
+        if (( ${#yaml_files[@]} == 0 )); then
           echo "::error::No workflow YAML files were found."
           exit 1
         fi
-        ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' "${workflow_files[@]}"
+        # Inline directives would let a caller switch off the central rules.
+        status=0
+        git grep -nE '#[[:space:]]*yamllint[[:space:]]+(disable|enable)' -- "${yaml_files[@]}" || status=$?
+        if (( status != 1 )); then
+          echo "::error::Remove inline yamllint directives from pipeline YAML."
+          exit 1
+        fi
+        # -I keeps modules planted in the checkout off the import path.
+        python -I -m pip install --require-hashes --only-binary ':all:' -r "$GITHUB_ACTION_PATH/requirements.txt"
+        python -I -m yamllint --strict --format github -c "$GITHUB_ACTION_PATH/yamllint.yml" -- "${yaml_files[@]}"
 
     - name: Validate JSON and immutable references
       env:
         GITHUB_TOKEN: ${{ github.token }}
       shell: bash
       run: python "$GITHUB_ACTION_PATH/../../../scripts/validate_pipeline_references.py"
-
-    - name: Validate pipeline configuration
-      shell: bash
-      run: python "$GITHUB_ACTION_PATH/../../../scripts/validate_pipeline_config.py"

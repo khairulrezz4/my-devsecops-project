@@ -4,6 +4,17 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 10:07 MYT - Fail fast on pipeline errors during initialization
+
+- `initialization` now validates CI inputs and the deploy script before build,
+  scans, or deployment start; the later checks remain.
+- Replaced the Ruby YAML parse with hash-pinned `yamllint --strict`; inline
+  directives are rejected. No permission or secret changed.
+- Breaking: caller YAML under `.github/` must pass these rules, including `---`.
+- The offline configuration check now runs before the networked reference check.
+- Added `---` to every YAML file under `.github/`. `actionlint` is deferred: it
+  rejects `$/` references.
+
 ## 05-12-2026 09:53 MYT - Add application caller check
 
 - Added `scripts/check_caller.py <app>`: checks an application's calls to the

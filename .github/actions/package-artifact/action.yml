@@ -1,3 +1,4 @@
+---
 name: Package artifact
 description: Archive the build output, record its SHA-256 and upload it
 

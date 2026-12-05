@@ -1,3 +1,4 @@
+---
 name: Push image
 description: Push the scanned local image to GHCR with the workflow token
 

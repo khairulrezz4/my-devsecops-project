@@ -135,6 +135,19 @@ class GateDefaultTests(unittest.TestCase):
                 with self.subTest(f"{relative}:{name}"):
                     self.assertEqual(declared[name].get("default"), default)
 
+    def test_yaml_lint_rules_are_unchanged(self):
+        self.assertEqual(
+            load(ROOT / ".github/actions/validate-pipeline/yamllint.yml"),
+            {
+                "extends": "default",
+                "rules": {
+                    "line-length": "disable",
+                    "truthy": {"check-keys": False},
+                    "comments": {"min-spaces-from-content": 1},
+                },
+            },
+        )
+
     def test_codeql_gate_script_default_is_unchanged(self):
         source = (ROOT / "scripts/codeql_gate.py").read_text(encoding="utf-8")
         self.assertIn('parser.add_argument("--threshold", type=float, default=7.0)', source)
