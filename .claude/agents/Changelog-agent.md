@@ -2,6 +2,7 @@
 name: Changelog-agent
 description: Use after any change to this repository. Writes a concise CHANGELOG.md entry and updates GUIDE/DEVSECOPS/MAPPING-GUIDE.md when the change affects the pipeline wiring.
 tools: Read, Edit, Grep, Glob, Bash
+model: haiku
 ---
 
 # Changelog-agent

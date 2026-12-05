@@ -4,6 +4,21 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 09:00 MYT - Ignore local Claude Code settings
+
+- Added `.claude/settings.local.json` to `.gitignore`; it holds per-machine
+  plugin choices.
+
+## 05-12-2026 09:00 MYT - Run documentation agents on Haiku
+
+- Set `model: haiku` on `Changelog-agent`, `write-commit-agent`, and
+  `write-pr-agent` to reduce token cost. Tools and rules are unchanged.
+
+## 05-12-2026 08:56 MYT - Load repository rules in Claude Code
+
+- Added `CLAUDE.md`, which imports `.github/copilot-instructions.md` and
+  `.github/guardrails.md`; Copilot and Claude Code share one source.
+
 ## 05-12-2026 08:51 MYT - Add commit and pull request writer agents
 
 - Added `write-commit-agent`: drafts a commit title and bullet-point body.
