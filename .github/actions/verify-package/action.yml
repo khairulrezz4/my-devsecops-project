@@ -1,3 +1,4 @@
+---
 name: Verify build package
 description: Download the build package, verify its SHA-256, and unpack it to $RUNNER_TEMP/artifact
 

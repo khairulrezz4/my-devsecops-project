@@ -1,3 +1,4 @@
+---
 name: Validate CI inputs
 description: Fail on missing or contradictory CI inputs
 

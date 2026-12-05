@@ -1,3 +1,4 @@
+---
 name: Validate deploy script
 description: Require a tracked regular .sh file inside the repository
 

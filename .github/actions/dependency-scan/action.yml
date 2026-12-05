@@ -1,3 +1,4 @@
+---
 name: Dependency scan
 description: Dependency review, OSV-Scanner and severity gate on the checkout
 

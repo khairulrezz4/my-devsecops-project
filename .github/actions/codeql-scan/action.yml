@@ -1,3 +1,4 @@
+---
 name: CodeQL scan
 description: Run CodeQL and upload artifact codeql-sarif
 
