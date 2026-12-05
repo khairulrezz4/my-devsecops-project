@@ -358,8 +358,9 @@ remains the restricted view.
 
 ## 8. Limits to know
 
-- The YAML check in the pipeline is a syntax parse only. `tests/test_policy.py`
-  checks this repository's workflows, not an application's.
+- The YAML check in the pipeline is `yamllint`: syntax and style, not workflow
+  semantics. `tests/test_policy.py` checks this repository's workflows, not an
+  application's.
 - `$/` action references need runner 2.336.0 or newer and are not available on
   GitHub Enterprise Server.
 - `scripts/check_caller.py` runs only when someone runs it; the pipeline does

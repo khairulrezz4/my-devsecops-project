@@ -4,6 +4,17 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 22:10 MYT - Document local checks that differ from CI
+
+- `.github/copilot-instructions.md` adds the hash-pinned test install, notes
+  that the tests do not lint YAML while CI runs `yamllint --strict`, and that
+  `actionlint` rejects `$/`; the changelog time needs GNU `date`.
+- `tests/test_policy.py` fails when a workflow or action step calls a local
+  action by `./`, which resolves in the caller's checkout; steps use `$/`.
+- Mapping guide section 8: the pipeline YAML check is `yamllint`, not a
+  syntax parse.
+- No permission, secret, or gate default changed.
+
 ## 05-12-2026 10:07 MYT - Fail fast on pipeline errors during initialization
 
 - `initialization` now validates CI inputs and the deploy script before build,
