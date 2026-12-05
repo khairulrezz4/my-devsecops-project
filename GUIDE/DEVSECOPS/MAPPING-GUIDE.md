@@ -13,18 +13,39 @@ the actual behavior: fix whichever is wrong in the same change.
 | `.github/workflows/reusable-ci.yml` | Build, test, package | Orchestrator job `ci` |
 | `.github/workflows/reusable-security.yml` | Secret scan, CodeQL, dependency scan, severity gates | Orchestrator job `security` |
 | `.github/workflows/reusable-cd.yml` | Verify package and deploy | Orchestrator job `cd` |
-| `.github/workflows/ci.yml` | Self-test of this repository | Push, pull request, manual |
+| `.github/workflows/reusable-container.yml` | Build, scan, and push a container image to GHCR | Application caller job, optional |
+| `.github/workflows/reusable-release.yml` | Verify package and publish it as a GitHub release asset | Application caller job, optional |
+| `.github/workflows/ci.yml` | Self-test of this repository; pull requests also need a `CHANGELOG.md` entry | Push, pull request, manual |
+| `.github/actions/validate-pipeline/action.yml` | Composite: YAML, JSON, pinned reference and configuration checks | Job `initialization` |
+| `.github/actions/deploy-guard/action.yml` | Composite: Deployment input validation and branch guard | Job `initialization` |
+| `.github/actions/validate-ci-inputs/action.yml` | Composite: CI input validation | `reusable-ci.yml` |
+| `.github/actions/setup-runtime/action.yml` | Composite: Python or Node.js setup | `reusable-ci.yml` |
+| `.github/actions/package-artifact/action.yml` | Composite: Archive, SHA-256, upload | `reusable-ci.yml` |
+| `.github/actions/secret-scan/action.yml` | Composite: Gitleaks | Job `security` |
+| `.github/actions/codeql-scan/action.yml` | Composite: CodeQL analysis and SARIF upload | Job `security` |
+| `.github/actions/codeql-report/action.yml` | Composite: Report and CodeQL severity gate | Job `ghas-report` |
+| `.github/actions/dependency-scan/action.yml` | Composite: Dependency review, OSV-Scanner, severity gate | Job `dependencies` |
+| `.github/actions/validate-deploy-script/action.yml` | Composite: Deploy script validation | `reusable-cd.yml` |
+| `.github/actions/verify-package/action.yml` | Composite: Download, SHA-256 check, unpack | `reusable-cd.yml`, `reusable-release.yml` |
+| `.github/actions/build-scan-image/action.yml` | Composite: Image build and Trivy gate | `reusable-container.yml` |
+| `.github/actions/push-image/action.yml` | Composite: GHCR push | `reusable-container.yml` |
+| `.github/actions/validate-release/action.yml` | Composite: Tag, asset name and digest checks | `reusable-release.yml` |
+| `.github/actions/publish-release/action.yml` | Composite: Zip and create the release | `reusable-release.yml` |
 | `scripts/validate_pipeline_references.py` | JSON syntax and pinned `uses:` check | Job `initialization` |
 | `scripts/validate_pipeline_config.py` | JSON schema check | Job `initialization` |
 | `scripts/codeql_report.py` | HTML and PDF report from SARIF | Job `ghas-report` |
 | `scripts/codeql_gate.py` | Severity gate | Job `ghas-report` |
 | `scripts/dependency_gate.py` | Dependency severity gate from OSV-Scanner JSON | Job `dependencies` |
-| `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py`, Changelog-agent |
+| `scripts/check_caller.py` | Checks an application's calls to the central workflows at the pinned SHA | `tests/test_check_caller.py` |
+| `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py` |
 | `.github/pipeline/build-list.json` | Build intent (schema-checked only) | Job `initialization` |
 | `.github/pipeline/deployment-targets.json` | Environment intent (schema-checked only) | Job `initialization` |
 | `tests/test_scripts.py` | Tests for the gates and reference check | `ci.yml` job `scripts` |
 | `tests/fixtures/osv-results.json` | Synthetic OSV-Scanner results for the dependency gate tests | `tests/test_scripts.py` |
 | `tests/test_check_docs.py` | Tests for the document check, including this repository's documents | `ci.yml` job `scripts` |
+| `tests/test_check_caller.py` | Tests for the caller check | `ci.yml` job `scripts` |
+| `tests/test_policy.py` | Workflow, template, script, and guide rules formerly kept as agent prose | `ci.yml` job `scripts` |
+| `tests/requirements.txt` | Hash-pinned PyYAML for the policy tests | `ci.yml` job `scripts` |
 | `POC/python/` | Sample application used by the self-test | `ci.yml` job `pipeline` |
 | `.github/dependabot.yml` | Weekly action updates, 7-day cooldown | Dependabot |
 
@@ -44,7 +65,7 @@ flowchart TD
 | Stage | Job | Controls | Gaps (not implemented or manual) |
 | --- | --- | --- | --- |
 | Commit or pull request | | Branch ruleset (repository setting) | Planning and threat modelling |
-| Initialization | `initialization` | YAML syntax, JSON, pinned references, configuration | Template format check |
+| Initialization | `initialization` | YAML syntax, JSON, pinned references, configuration | Caller check runs manually (`scripts/check_caller.py`) |
 | Build and test | `ci` | Build, test, package SHA-256 | |
 | Security scan | `security`, `ghas-report`, `dependencies` | Gitleaks, CodeQL, dependency review, OSV-Scanner, severity gates | SBOM, provenance |
 | Deploy | `cd` | Opt-in, branch guard, never on pull requests or schedules, environment rules, SHA-256 check | Monitoring, rollback |
@@ -91,6 +112,8 @@ flowchart TD
     CI --> CD["cd: reusable-cd.yml"]
     SEC --> CD
     UNIT -.->|runs| TESTS["tests/"]
+    CALLER -->|"optional job, needs: devsecops"| IMG["reusable-container.yml"]
+    CALLER -->|"optional job, needs: devsecops"| REL["reusable-release.yml"]
 ```
 
 Arrows are `needs:`. `cd` also needs the `deploy-allowed` output of
@@ -98,8 +121,19 @@ Arrows are `needs:`. `cd` also needs the `deploy-allowed` output of
 
 `ci` and `security` run in parallel. The orchestrator calls the other reusable
 workflows by `./` path, so they come from the same commit as the orchestrator.
-Scripts are checked out from `job.workflow_repository` at `job.workflow_sha`,
-so they match that commit too. Application repositories do not copy scripts.
+Composite actions are called by `$/` path, which resolves to this repository at
+the running commit, even from an application repository. Actions run scripts
+from `scripts/` inside their own downloaded copy, outside the workspace, so
+scripts match that commit too. Application repositories do not copy scripts.
+
+Reusable workflows keep triggers, inputs, outputs, permissions, environments,
+concurrency, checkout, and step order. Step logic lives in one folder per
+composite action under `.github/actions/`.
+
+`reusable-container.yml` and `reusable-release.yml` are called directly by
+application caller jobs that need the `devsecops` job, so they run only after
+every check passes. They sit outside the orchestrator so that only callers who
+publish grant `packages: write` or `contents: write`.
 
 ## 3. Input mapping
 
@@ -132,10 +166,27 @@ All inputs are declared on the orchestrator and passed through unchanged.
 
 | Output | Produced by | Consumed by |
 | --- | --- | --- |
-| `artifact-sha256` | `reusable-ci.yml` | CD input `artifact-sha256` |
+| `artifact-sha256` | `reusable-ci.yml`, re-exported by the orchestrator | CD and release input `artifact-sha256` |
 | `deploy-allowed` | Job `initialization` | Job `cd` condition |
+| `image` | `reusable-container.yml` | Caller; pushed reference with digest, empty when not pushed |
 
-The orchestrator itself declares no outputs.
+### reusable-container.yml inputs
+
+| Input | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `context` | string | yes | | Relative path; must hold a tracked `Dockerfile` |
+| `image-name` | string | yes | | Pushed as `ghcr.io/<owner>/<repository>/<image-name>`, lowercased |
+| `push` | boolean | no | `false` | Ignored on pull requests and schedules |
+| `severity-threshold` | string | no | `high` | Trivy gate: `low`, `medium`, `high`, or `critical` |
+| `ignore-unfixed` | boolean | no | `false` | Pass the gate when every finding has no released fix |
+
+### reusable-release.yml inputs
+
+| Input | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `artifact-name` | string | no | `build-artifact` | Same value as the orchestrator call |
+| `artifact-sha256` | string | yes | | Orchestrator output `artifact-sha256` |
+| `asset-name` | string | yes | | Plain file name ending in `.zip` |
 
 ## 4. Permissions
 
@@ -151,14 +202,18 @@ Workflow-level default is `contents: read` everywhere.
 | `dependencies` | read | read | | | write |
 | `cd` / `deploy` | read | read | write | | |
 
+| Job | Permissions |
+| --- | --- |
+| `reusable-container.yml` caller job and `image` | `contents: read`, `packages: write` |
+| `reusable-release.yml` caller job and `release` | `actions: read`, `contents: write` |
+
 The caller job must grant the full first row, even when deployment is disabled.
 
 ## 5. Stage behavior
 
 ### initialization
 
-1. Checks out the application source, then the pipeline tooling, which is moved
-   to `$RUNNER_TEMP/dso`.
+1. Checks out the application source.
 2. If `deploy-enabled`, requires `deploy-environment`, `deploy-script`,
    `artifact-path`, and at least one `deploy-branches` entry in the form
    `refs/heads/<name>` or `refs/tags/<name>`.
@@ -227,13 +282,36 @@ Runs only when `deploy-enabled` is true, `deploy-allowed` is `true`, `ci` and
 1. Binds to the GitHub environment. One deployment per environment at a time.
 2. Requires `deploy-script` to be a tracked regular `.sh` file inside the
    repository.
-3. Downloads the package, verifies its SHA-256, and unpacks it.
+3. `verify-package` downloads the package, verifies its SHA-256, and unpacks it.
 4. Runs the script with `ARTIFACT_PATH` set to the unpacked directory.
 
 No secrets are passed to CD. The script should use OIDC for credentials.
 
 Any failed step stops its job. Environment approval applies only if the
 environment is configured to require it.
+
+### image (reusable-container.yml)
+
+1. Requires `context` to hold a tracked regular `Dockerfile` and validates the
+   other inputs.
+2. Builds with the plain Docker CLI, labelled with the source repository and
+   commit.
+3. Trivy, pinned by digest, scans the saved image for vulnerabilities at or
+   above `severity-threshold`. Findings or a scanner error fail the job. With
+   `ignore-unfixed: true`, findings that have no released fix do not fail it;
+   any finding with a fix still does. The JSON results, unfixed findings
+   included, are uploaded as artifact `trivy-results`.
+4. If `push` is true and the event is not a pull request or schedule, logs in
+   with `GITHUB_TOKEN` and pushes tags `sha-<commit>` and the sanitized ref
+   name, then logs out. Output `image` is the pushed digest reference.
+
+### release (reusable-release.yml)
+
+1. Fails unless the event is a tag push.
+2. `verify-package` downloads, verifies, and unpacks the package; the job zips
+   its contents.
+3. Creates a release for the tag with generated notes and attaches the zip and
+   its `.sha256` file. It fails if the release already exists.
 
 ## 6. Artifacts
 
@@ -242,10 +320,12 @@ environment is configured to require it.
 | `artifact-name` input | `ci` | `deploy` | 7 days |
 | `codeql-sarif` | `security` | `ghas-report` | 1 day |
 | `ghas-report` | `ghas-report` | People | 1 day |
+| `trivy-results` | `image` | People | 1 day |
 
-On a public repository any signed-in user can download artifacts. `codeql-sarif`
-and `ghas-report` list unfixed findings, so they are kept for 1 day only. This
-is an accepted risk; the Security tab remains the restricted view.
+On a public repository any signed-in user can download artifacts.
+`codeql-sarif`, `ghas-report`, and `trivy-results` list unfixed findings, so
+they are kept for 1 day only. This is an accepted risk; the Security tab
+remains the restricted view.
 
 ## 7. Onboard an application
 
@@ -255,16 +335,27 @@ is an accepted risk; the Security tab remains the restricted view.
 3. Replace `REPLACE_WITH_RELEASE_SHA` with a reviewed commit SHA.
 4. Set the inputs in section 3.
 5. Pin the application's own actions to full SHAs.
-6. Add a branch ruleset that requires pull requests on protected branches.
-7. Before enabling deployment, create the GitHub environment with required
+6. From this repository, run `python scripts/check_caller.py <app>` until it
+   passes. On success it lists the GitHub settings in steps 7 and 8.
+7. Add a branch ruleset that requires pull requests on protected branches.
+8. Before enabling deployment, create the GitHub environment with required
    reviewers and allowed branches. A missing environment is created without
    protection.
+9. Optional: to publish an image or a release, add a caller job that
+   `needs: devsecops` and calls `reusable-container.yml` or
+   `reusable-release.yml` at the same SHA, with the permissions in section 4.
+   For releases, add `tags` to the caller's `push` trigger and gate the job on
+   `startsWith(github.ref, 'refs/tags/')`. A package pushed for the first time
+   is private; make it public in the package settings if users pull it.
 
 ## 8. Limits to know
 
-- The YAML check is a syntax parse only, not a lint.
-- Nothing checks that an application's pipeline follows
-  `.github/templates/pipeline_dso.yaml`.
+- The YAML check in the pipeline is a syntax parse only. `tests/test_policy.py`
+  checks this repository's workflows, not an application's.
+- `$/` action references need runner 2.336.0 or newer and are not available on
+  GitHub Enterprise Server.
+- `scripts/check_caller.py` runs only when someone runs it; the pipeline does
+  not check its own caller.
 - The JSON files do not drive anything. `buildCommand`, `branchPatterns`,
   `deployCommand`, and `requiresApproval` are neither executed nor enforced.
 - `deploy-branches` matches exact refs only. Approvals for deployment come
@@ -277,7 +368,13 @@ is an accepted risk; the Security tab remains the restricted view.
   collide.
 - An approval that outlasts the 7-day retention leaves no package to deploy.
 - CodeQL on a private repository needs a GitHub code security license.
-- SBOM and artifact provenance are not implemented.
+- SBOM and artifact provenance are not implemented, for packages or images.
+- `trivy-results` is a fixed artifact name: one `reusable-container.yml` call
+  per run.
+- Image pushes reuse tags: the ref-name tag moves to the newest commit. Pull
+  by `sha-<commit>` tag or digest for a fixed image.
+- Nothing self-tests `reusable-container.yml` or `reusable-release.yml` in
+  `ci.yml`.
 - OSV-Scanner only reads manifests and lockfiles it recognizes. A repository
   without one gets no dependency scan, only a notice.
 - On pull requests the OSV gate reports only, so a newly disclosed
@@ -290,12 +387,17 @@ is an accepted risk; the Security tab remains the restricted view.
 
 ## 9. Changing the pipeline
 
-1. Reuse or extend a reusable workflow. Do not copy jobs.
+1. Reuse or extend a reusable workflow or composite action. Do not copy jobs or
+   steps. Put new step logic in `.github/actions/<name>/action.yml`, add it to
+   section 1, and pass values as inputs, not as `${{ }}` inside `run`.
 2. When adding an input, declare it in the reusable workflow **and** the
    orchestrator, pass it through, and update section 3.
 3. When a job needs a new permission, grant it on the job, the orchestrator
    call, the caller template, and `ci.yml`. Update section 4.
-4. Run `python -m unittest discover -s tests -v`.
-5. Update this guide and `CHANGELOG.md` in the same change, then run
-   `python scripts/check_docs.py`.
+4. Update this guide and `CHANGELOG.md` in the same change.
+5. Run `python -m unittest discover -s tests -v`. `tests/test_policy.py`
+   fails when sections 3 and 4 drift from the workflows, and on unpinned
+   references, `${{ }}` in `run`, missing timeouts, broad permissions, or a
+   loosened gate default. On
+   pull requests, `ci.yml` also fails when `CHANGELOG.md` is unchanged.
 6. Merge by pull request, then move callers to the new reviewed SHA.

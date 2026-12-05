@@ -1,0 +1,45 @@
+name: Validate CI inputs
+description: Fail on missing or contradictory CI inputs
+
+inputs:
+  runtime:
+    description: CI input runtime
+    required: true
+  runtime-version:
+    description: CI input runtime-version
+    required: true
+  build-command:
+    description: CI input build-command
+    required: true
+  skip-build:
+    description: CI input skip-build
+    required: true
+  test-command:
+    description: CI input test-command
+    required: true
+  skip-tests:
+    description: CI input skip-tests
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      env:
+        RUNTIME: ${{ inputs['runtime'] }}
+        RUNTIME_VERSION: ${{ inputs['runtime-version'] }}
+        BUILD_COMMAND: ${{ inputs['build-command'] }}
+        SKIP_BUILD: ${{ inputs['skip-build'] }}
+        TEST_COMMAND: ${{ inputs['test-command'] }}
+        SKIP_TESTS: ${{ inputs['skip-tests'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        fail() { echo "::error::$1"; exit 1; }
+        case "$RUNTIME" in
+          python|node) [[ -n "$RUNTIME_VERSION" ]] || fail "runtime-version is required for $RUNTIME." ;;
+          none) ;;
+          *) fail "runtime must be python, node, or none." ;;
+        esac
+        [[ -n "$BUILD_COMMAND" || "$SKIP_BUILD" == "true" ]] || fail "Set build-command or skip-build: true."
+        [[ -n "$TEST_COMMAND" || "$SKIP_TESTS" == "true" ]] || fail "Set test-command or skip-tests: true."

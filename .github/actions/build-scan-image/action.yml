@@ -1,0 +1,111 @@
+name: Build and scan image
+description: Validate inputs, build the image, scan it with Trivy and upload the results
+
+inputs:
+  context:
+    description: Docker build context
+    required: true
+  image-name:
+    description: Image name
+    required: true
+  severity-threshold:
+    description: low, medium, high, or critical
+    required: true
+  ignore-unfixed:
+    description: true to pass the gate when every finding has no released fix
+    required: true
+  local-tag:
+    description: Local tag for the built image
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      id: inputs
+      env:
+        CONTEXT: ${{ inputs['context'] }}
+        IMAGE_NAME: ${{ inputs['image-name'] }}
+        THRESHOLD: ${{ inputs['severity-threshold'] }}
+        IGNORE_UNFIXED: ${{ inputs['ignore-unfixed'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ ! "$CONTEXT" =~ ^[A-Za-z0-9_.][A-Za-z0-9._/-]*$ || "$CONTEXT" == *..* ]]; then
+          echo "::error::context must be a relative path inside the repository."
+          exit 1
+        fi
+        if [[ -L "$CONTEXT/Dockerfile" ]] || ! git ls-files --error-unmatch -- "$CONTEXT/Dockerfile" >/dev/null; then
+          echo "::error::context must contain a tracked regular Dockerfile."
+          exit 1
+        fi
+        if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+          echo "::error::image-name must be lowercase letters, digits, '.', '_' or '-'."
+          exit 1
+        fi
+        case "$THRESHOLD" in
+          low) severities=LOW,MEDIUM,HIGH,CRITICAL ;;
+          medium) severities=MEDIUM,HIGH,CRITICAL ;;
+          high) severities=HIGH,CRITICAL ;;
+          critical) severities=CRITICAL ;;
+          *) echo "::error::severity-threshold must be low, medium, high, or critical."; exit 1 ;;
+        esac
+        if [[ "$IGNORE_UNFIXED" != true && "$IGNORE_UNFIXED" != false ]]; then
+          echo "::error::ignore-unfixed must be true or false."
+          exit 1
+        fi
+        echo "severities=$severities" >> "$GITHUB_OUTPUT"
+
+    - name: Build image
+      env:
+        CONTEXT: ${{ inputs['context'] }}
+        LOCAL_TAG: ${{ inputs['local-tag'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        docker build \
+          --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+          --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+          -t "$LOCAL_TAG" -- "$CONTEXT"
+        docker save -o "$RUNNER_TEMP/image.tar" "$LOCAL_TAG"
+
+    - name: Scan image with Trivy
+      env:
+        SEVERITIES: ${{ steps.inputs.outputs.severities }}
+        IGNORE_UNFIXED: ${{ inputs['ignore-unfixed'] }}
+        TRIVY_IMAGE: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 # 0.77.0
+      shell: bash
+      run: |
+        set -euo pipefail
+        out="$RUNNER_TEMP/trivy"
+        mkdir -p "$out"
+        status=0
+        docker run --rm -v "$RUNNER_TEMP:/work" "$TRIVY_IMAGE" image \
+          --input /work/image.tar --scanners vuln --severity "$SEVERITIES" \
+          --exit-code 3 --format json --output /work/trivy/results.json || status=$?
+        if [[ "$status" != 0 && "$status" != 3 ]]; then
+          echo "::error::Trivy failed with exit code $status."
+          exit 1
+        fi
+        docker run --rm -v "$RUNNER_TEMP:/work" "$TRIVY_IMAGE" convert \
+          --format table /work/trivy/results.json
+        if [[ "$status" == 3 && "$IGNORE_UNFIXED" == true ]]; then
+          fixable=$(jq '[.Results[]?.Vulnerabilities[]? | select((.FixedVersion // "") != "")] | length' "$out/results.json")
+          if [[ "$fixable" == 0 ]]; then
+            echo "::warning::Every finding at or above $SEVERITIES has no released fix; passing because ignore-unfixed is true."
+            status=0
+          fi
+        fi
+        if [[ "$status" == 3 ]]; then
+          echo "::error::Image has vulnerabilities at or above $SEVERITIES."
+          exit 1
+        fi
+
+    - name: Upload Trivy results
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: trivy-results
+        path: ${{ runner.temp }}/trivy/results.json
+        if-no-files-found: ignore
+        retention-days: 1

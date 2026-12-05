@@ -47,52 +47,14 @@ jobs:
           persist-credentials: false
 
       - name: Scan repository for secrets
-        env:
-          GITLEAKS_VERSION: 8.24.3
-          GITLEAKS_SHA256: 9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          bin="$RUNNER_TEMP/gitleaks"
-          mkdir -p "$bin"
-          curl -fsSL --retry 3 -o "$bin/gitleaks.tar.gz" \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          echo "${GITLEAKS_SHA256}  $bin/gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf "$bin/gitleaks.tar.gz" -C "$bin" gitleaks
-          range=()
-          if [[ -n "$HEAD_SHA" ]]; then
-            # base..head stays valid when the pull request adds a root commit; first^..last does not.
-            range=(--log-opts="$BASE_SHA..$HEAD_SHA")
-          fi
-          "$bin/gitleaks" git --redact --verbose --no-banner --exit-code 1 "${range[@]}"
+        uses: $/.github/actions/secret-scan
 
-      - name: Initialize CodeQL
+      - name: Scan with CodeQL
         if: inputs['codeql-languages'] != 'none'
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: $/.github/actions/codeql-scan
         with:
-          languages: ${{ inputs['codeql-languages'] }}
-          build-mode: ${{ inputs['codeql-build-mode'] }}
-
-      - name: Autobuild CodeQL targets
-        if: inputs['codeql-languages'] != 'none' && inputs['codeql-build-mode'] == 'autobuild'
-        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-
-      - name: Analyze with CodeQL
-        if: inputs['codeql-languages'] != 'none'
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          output: codeql-results
-
-      - name: Upload CodeQL SARIF results
-        if: inputs['codeql-languages'] != 'none'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: codeql-sarif
-          path: codeql-results
-          if-no-files-found: error
-          retention-days: 1
+          codeql-languages: ${{ inputs['codeql-languages'] }}
+          codeql-build-mode: ${{ inputs['codeql-build-mode'] }}
 
   dependencies:
     name: Dependency scan
@@ -102,96 +64,16 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    env:
-      OSV_IMAGE: ghcr.io/google/osv-scanner-action@sha256:3fa25659351c9a5527b30d73b6f3c2ee0bcac106d6220948211d87379d08f243 # v2.7.1
-      IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_target' }}
     steps:
-      - name: Validate dependency threshold
-        env:
-          THRESHOLD: ${{ inputs['dependency-severity-threshold'] }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          case "$THRESHOLD" in
-            low|moderate|high|critical) ;;
-            *) echo "::error::dependency-severity-threshold must be low, moderate, high, or critical."; exit 1 ;;
-          esac
-
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Check out pipeline tooling
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Scan dependencies
+        uses: $/.github/actions/dependency-scan
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .dso-tooling
-          persist-credentials: false
-
-      - name: Isolate pipeline tooling
-        shell: bash
-        run: |
-          set -euo pipefail
-          mv .dso-tooling "$RUNNER_TEMP/dso"
-
-      - name: Review dependency changes
-        if: github.event_name == 'pull_request'
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: ${{ inputs['dependency-severity-threshold'] }}
-
-      - name: Scan dependencies with OSV-Scanner
-        id: osv
-        shell: bash
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/osv"
-          mkdir -p "$out"
-          status=0
-          docker run --rm --entrypoint /root/osv-scanner \
-            -v "$GITHUB_WORKSPACE:/src:ro" -v "$out:/out" -w /src \
-            "$OSV_IMAGE" --format=json --output=/out/results.json -r ./ || status=$?
-          case "$status" in
-            0|1) echo "scanned=true" >> "$GITHUB_OUTPUT" ;;
-            128)
-              echo "::notice::OSV-Scanner found no dependency manifests or lockfiles."
-              echo "scanned=false" >> "$GITHUB_OUTPUT"
-              ;;
-            *) echo "::error::OSV-Scanner failed with exit code $status."; exit 1 ;;
-          esac
-
-      - name: Convert OSV results to SARIF
-        if: steps.osv.outputs.scanned == 'true' && env.IS_PULL_REQUEST != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm --entrypoint /root/osv-reporter \
-            -v "$RUNNER_TEMP/osv:/out" "$OSV_IMAGE" \
-            --new=/out/results.json --output=/out/results.sarif \
-            --gh-annotations=false --fail-on-vuln=false
-
-      - name: Upload OSV results to code scanning
-        if: steps.osv.outputs.scanned == 'true' && env.IS_PULL_REQUEST != 'true'
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          sarif_file: ${{ runner.temp }}/osv/results.sarif
-          category: osv-scanner
-
-      - name: Enforce dependency severity gate
-        if: steps.osv.outputs.scanned == 'true'
-        env:
-          THRESHOLD: ${{ inputs['dependency-severity-threshold'] }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mode=()
-          if [[ "$IS_PULL_REQUEST" == "true" ]]; then
-            mode=(--report-only)
-          fi
-          python "$RUNNER_TEMP/dso/scripts/dependency_gate.py" "$RUNNER_TEMP/osv/results.json" \
-            --threshold "$THRESHOLD" "${mode[@]}"
+          dependency-severity-threshold: ${{ inputs['dependency-severity-threshold'] }}
 
   ghas-report:
     name: CodeQL report and gate
@@ -202,33 +84,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Check out pipeline tooling
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Report and gate CodeQL results
+        uses: $/.github/actions/codeql-report
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          persist-credentials: false
-
-      - name: Download CodeQL SARIF results
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: codeql-sarif
-          path: ${{ runner.temp }}/codeql-results
-
-      - name: Generate CodeQL HTML and PDF report
-        shell: bash
-        run: python scripts/codeql_report.py "$RUNNER_TEMP/codeql-results" codeql-report
-
-      - name: Upload GHAS result report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ghas-report
-          path: codeql-report
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Enforce CodeQL severity gate
-        env:
-          THRESHOLD: ${{ inputs['codeql-severity-threshold'] }}
-        shell: bash
-        run: python scripts/codeql_gate.py "$RUNNER_TEMP/codeql-results" --threshold "$THRESHOLD"
+          codeql-severity-threshold: ${{ inputs['codeql-severity-threshold'] }}

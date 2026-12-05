@@ -1,0 +1,25 @@
+name: Validate deploy script
+description: Require a tracked regular .sh file inside the repository
+
+inputs:
+  deploy-script:
+    description: Relative path of the script
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Validate deployment script
+      env:
+        DEPLOY_SCRIPT: ${{ inputs['deploy-script'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ ! "$DEPLOY_SCRIPT" =~ ^[A-Za-z0-9_.][A-Za-z0-9._/-]*\.sh$ || "$DEPLOY_SCRIPT" == *..* ]]; then
+          echo "::error::deploy-script must be a relative .sh path inside the repository."
+          exit 1
+        fi
+        if [[ -L "$DEPLOY_SCRIPT" ]] || ! git ls-files --error-unmatch -- "$DEPLOY_SCRIPT" >/dev/null; then
+          echo "::error::deploy-script must be a tracked regular file."
+          exit 1
+        fi

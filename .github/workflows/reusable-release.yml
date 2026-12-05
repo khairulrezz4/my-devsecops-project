@@ -1,0 +1,50 @@
+name: Reusable Release
+
+on:
+  workflow_call:
+    inputs:
+      artifact-name:
+        description: Build artifact to publish
+        required: false
+        type: string
+        default: build-artifact
+      artifact-sha256:
+        description: Expected SHA-256 of the package, from the CI job
+        required: true
+        type: string
+      asset-name:
+        description: File name of the zip attached to the release, such as app.zip
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Validate inputs
+        uses: $/.github/actions/validate-release
+        with:
+          asset-name: ${{ inputs['asset-name'] }}
+          artifact-sha256: ${{ inputs['artifact-sha256'] }}
+
+      - name: Verify build package
+        uses: $/.github/actions/verify-package
+        with:
+          artifact-name: ${{ inputs['artifact-name'] }}
+          artifact-sha256: ${{ inputs['artifact-sha256'] }}
+
+      - name: Publish release
+        uses: $/.github/actions/publish-release
+        with:
+          asset-name: ${{ inputs['asset-name'] }}

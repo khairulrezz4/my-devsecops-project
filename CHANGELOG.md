@@ -4,6 +4,110 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 09:53 MYT - Add application caller check
+
+- Added `scripts/check_caller.py <app>`: checks an application's calls to the
+  central workflows at the pinned SHA (inputs, permissions, pins, secrets,
+  pipeline JSON, `build-list.json` artifact) and lists manual GitHub settings.
+- Mapping guide section 7 adds the check as an onboarding step.
+- A blinded ablation found an onboarding agent added nothing over the check, so
+  no agent was added. No permission, secret, or gate changed.
+
+## 05-12-2026 09:38 MYT - Replace agent prose with policy tests
+
+- Added `tests/test_policy.py`: permissions, triggers, timeouts, `run` blocks,
+  pins, caller template, guide tables, and gate defaults now fail the tests.
+- `ci.yml` installs hash-pinned PyYAML and, on pull requests, fails when
+  `CHANGELOG.md` is unchanged. No permission or secret changed.
+- Removed `GUIDES/`, `.github/guardrails.md`, `devsecops-workflow-engineer`,
+  `Changelog-agent`, and their notice; the mapping guide and tests cover them.
+- `.github/copilot-instructions.md` keeps only rules tests cannot check; a
+  blinded ablation showed its security rules prevent gate weakening.
+
+## 05-12-2026 09:04 MYT - Load DevSecOps agent context on demand
+
+- `devsecops-workflow-engineer` is described for pipeline changes only.
+- It reads mapping guide sections and `GUIDES/` files by task, not in full.
+- Added caller template rules for `pipeline_dso.yaml`.
+- Moved the MIT notice to `.claude/THIRD_PARTY_NOTICES.md`; permissions,
+  approvals, and gate rules are unchanged.
+
+## 05-12-2026 09:00 MYT - Ignore local Claude Code settings
+
+- Added `.claude/settings.local.json` to `.gitignore`; it holds per-machine
+  plugin choices.
+
+## 05-12-2026 09:00 MYT - Run documentation agents on Haiku
+
+- Set `model: haiku` on `Changelog-agent`, `write-commit-agent`, and
+  `write-pr-agent` to reduce token cost. Tools and rules are unchanged.
+
+## 05-12-2026 08:56 MYT - Load repository rules in Claude Code
+
+- Added `CLAUDE.md`, which imports `.github/copilot-instructions.md` and
+  `.github/guardrails.md`; Copilot and Claude Code share one source.
+
+## 05-12-2026 08:51 MYT - Add commit and pull request writer agents
+
+- Added `write-commit-agent`: drafts a commit title and bullet-point body.
+- Added `write-pr-agent`: drafts a pull request title, summary, and bullets.
+- Titles start with `Update:`, `Feature:`, `Fix:`, or `Remove:`.
+- Each has a harness contract, verify loop with exit test, context order, and
+  example.
+- Both are instructed to draft text only: no commit, push, or pull request.
+
+## 05-12-2026 08:43 MYT - Add DevSecOps workflow agent
+
+- Moved the DevSecOps Workflow Engineer agent from `.github/agents/` to
+  `.claude/agents/`; it is now a Claude Code agent only.
+- It reads the mapping guide, asks what the repository does not answer, and
+  follows guide section 9.
+- The agent must get approval before it widens permissions, adds secrets,
+  weakens a gate, or changes deployment, and it never commits or pushes. These
+  are instructions, not enforced controls.
+- Adapted parts of the MIT-licensed `github/awesome-copilot` GitHub Actions
+  Expert; the notice is in the agent file.
+
+## 05-12-2026 08:30 MYT - Add opt-in ignore-unfixed to container scan
+
+- `reusable-container.yml` takes a new boolean input `ignore-unfixed`
+  (default `false`), passed to `build-scan-image`.
+- When it is `true`, the Trivy gate passes only if every finding at or above
+  `severity-threshold` has no released fix; any fixable finding still fails
+  the job, and a warning is logged when unfixed findings are passed.
+- Trivy still scans without `--ignore-unfixed`, so `trivy-results` keeps the
+  unfixed findings for review.
+- Mapping guide updated: container inputs and image stage behavior.
+
+## 05-12-2026 07:53 MYT - Move step logic into composite actions
+
+- Added 15 composite actions, one folder each under `.github/actions/`; the
+  reusable workflows keep inputs, permissions, checkout and step order.
+- Removed the second checkout of pipeline scripts; actions run `scripts/` from
+  their own downloaded copy. CD and release share `verify-package`.
+- Actions are called by `$/` path: runner 2.336.0 or newer is required, and
+  GitHub Enterprise Server is not supported.
+- `validate_pipeline_references.py` accepts valid `$/` references;
+  `check_docs.py` requires every action in the guide file map; added tests.
+- Dependabot now also scans `.github/actions/*`; mapping guide updated.
+
+## 05-12-2026 07:37 MYT - Add container image and release workflows
+
+- Added `reusable-container.yml`: builds a tracked `Dockerfile`, scans the
+  image with Trivy 0.77.0 (pinned by digest) at a configurable severity
+  threshold, uploads `trivy-results` (1-day retention), and pushes to GHCR with
+  `GITHUB_TOKEN` only when `push` is true and the event is not a pull request
+  or schedule.
+- Added `reusable-release.yml`: on a tag push, verifies the CI package
+  SHA-256, zips it, and creates a GitHub release with the zip and its
+  `.sha256` file.
+- Both are called by optional application caller jobs that need the
+  `devsecops` job, so `packages: write` and `contents: write` stay off the
+  orchestrator and off callers that do not publish.
+- The orchestrator now re-exports `artifact-sha256` as an output.
+- Mapping guide updated: file map, call chain, inputs, permissions, stage
+  behavior, artifacts, onboarding, and limits.
+
 ## 05-12-2026 00:40 MYT - Use DD-MM-YYYY dates in changelog
 
 - Changelog headings now use `DD-MM-YYYY HH:MM MYT` (24-hour); all existing

@@ -1,0 +1,35 @@
+name: Validate release
+description: Allow only tag pushes with a valid asset name and digest
+
+inputs:
+  asset-name:
+    description: Release zip file name
+    required: true
+  artifact-sha256:
+    description: Expected package SHA-256
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      env:
+        ASSET_NAME: ${{ inputs['asset-name'] }}
+        EXPECTED_SHA256: ${{ inputs['artifact-sha256'] }}
+        EVENT_NAME: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ "$EVENT_NAME" != "push" || "$REF" != refs/tags/* ]]; then
+          echo "::error::Releases run only on a tag push."
+          exit 1
+        fi
+        if [[ ! "$ASSET_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$ ]]; then
+          echo "::error::asset-name must be a plain file name ending in .zip."
+          exit 1
+        fi
+        if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::artifact-sha256 must be a SHA-256 hex digest."
+          exit 1
+        fi
