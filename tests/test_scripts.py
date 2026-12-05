@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import codeql_gate
 import dependency_gate
-from validate_pipeline_references import USES_PATTERN, check_target
+from validate_pipeline_references import USES_PATTERN, check_local, check_target
 
 OSV_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "osv-results.json"
 
@@ -121,6 +121,18 @@ class ReferenceTests(unittest.TestCase):
     def test_pinned_reference_accepted(self):
         self.assertIsNone(check_target("a/b@" + "a" * 40))
         self.assertIsNone(check_target("docker://alpine@sha256:" + "b" * 64))
+
+    def test_existing_local_reference_accepted(self):
+        self.assertIsNone(check_local("./scripts"))
+        self.assertIsNone(check_local("$/scripts"))
+
+    def test_local_reference_with_ref_rejected(self):
+        self.assertIsNotNone(check_local("./scripts@main"))
+        self.assertIsNotNone(check_local("$/scripts@v1"))
+
+    def test_missing_local_reference_rejected(self):
+        self.assertIsNotNone(check_local("./no/such/action"))
+        self.assertIsNotNone(check_local("$/no/such/action"))
 
 
 if __name__ == "__main__":

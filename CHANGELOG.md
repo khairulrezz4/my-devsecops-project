@@ -4,6 +4,35 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 05-12-2026 07:53 MYT - Move step logic into composite actions
+
+- Added 15 composite actions, one folder each under `.github/actions/`; the
+  reusable workflows keep inputs, permissions, checkout and step order.
+- Removed the second checkout of pipeline scripts; actions run `scripts/` from
+  their own downloaded copy. CD and release share `verify-package`.
+- Actions are called by `$/` path: runner 2.336.0 or newer is required, and
+  GitHub Enterprise Server is not supported.
+- `validate_pipeline_references.py` accepts valid `$/` references;
+  `check_docs.py` requires every action in the guide file map; added tests.
+- Dependabot now also scans `.github/actions/*`; mapping guide updated.
+
+## 05-12-2026 07:37 MYT - Add container image and release workflows
+
+- Added `reusable-container.yml`: builds a tracked `Dockerfile`, scans the
+  image with Trivy 0.77.0 (pinned by digest) at a configurable severity
+  threshold, uploads `trivy-results` (1-day retention), and pushes to GHCR with
+  `GITHUB_TOKEN` only when `push` is true and the event is not a pull request
+  or schedule.
+- Added `reusable-release.yml`: on a tag push, verifies the CI package
+  SHA-256, zips it, and creates a GitHub release with the zip and its
+  `.sha256` file.
+- Both are called by optional application caller jobs that need the
+  `devsecops` job, so `packages: write` and `contents: write` stay off the
+  orchestrator and off callers that do not publish.
+- The orchestrator now re-exports `artifact-sha256` as an output.
+- Mapping guide updated: file map, call chain, inputs, permissions, stage
+  behavior, artifacts, onboarding, and limits.
+
 ## 05-12-2026 00:40 MYT - Use DD-MM-YYYY dates in changelog
 
 - Changelog headings now use `DD-MM-YYYY HH:MM MYT` (24-hour); all existing

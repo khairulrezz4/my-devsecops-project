@@ -1,0 +1,31 @@
+name: Publish release
+description: Zip the verified package and create the GitHub release
+
+inputs:
+  asset-name:
+    description: Release zip file name
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Build release asset
+      env:
+        ASSET_NAME: ${{ inputs['asset-name'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir "$RUNNER_TEMP/release"
+        (cd "$RUNNER_TEMP/artifact" && zip -qr -X "$RUNNER_TEMP/release/$ASSET_NAME" .)
+        (cd "$RUNNER_TEMP/release" && sha256sum -- "$ASSET_NAME" > "$ASSET_NAME.sha256")
+
+    - name: Create release
+      env:
+        ASSET_NAME: ${{ inputs['asset-name'] }}
+        TAG: ${{ github.ref_name }}
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- \
+          "$RUNNER_TEMP/release/$ASSET_NAME" "$RUNNER_TEMP/release/$ASSET_NAME.sha256"

@@ -1,0 +1,44 @@
+name: Push image
+description: Push the scanned local image to GHCR with the workflow token
+
+inputs:
+  image-name:
+    description: Image name
+    required: true
+  local-tag:
+    description: Local tag of the scanned image
+    required: true
+
+outputs:
+  image:
+    description: Pushed reference with digest
+    value: ${{ steps.push.outputs.image }}
+
+runs:
+  using: composite
+  steps:
+    - name: Push image to GHCR
+      id: push
+      env:
+        LOCAL_TAG: ${{ inputs['local-tag'] }}
+        IMAGE_NAME: ${{ inputs['image-name'] }}
+        REF_NAME: ${{ github.ref_name }}
+        GITHUB_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        image="ghcr.io/${GITHUB_REPOSITORY,,}/$IMAGE_NAME"
+        tags=("sha-$GITHUB_SHA")
+        ref_tag="${REF_NAME//[^A-Za-z0-9_.-]/-}"
+        if [[ "$ref_tag" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]]; then
+          tags+=("$ref_tag")
+        fi
+        printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        trap 'docker logout ghcr.io' EXIT
+        for tag in "${tags[@]}"; do
+          docker tag "$LOCAL_TAG" "$image:$tag"
+          docker push "$image:$tag"
+        done
+        ref="$(docker inspect --format '{{index .RepoDigests 0}}' "$image:sha-$GITHUB_SHA")"
+        echo "image=$ref" >> "$GITHUB_OUTPUT"
+        echo "Pushed \`$ref\` (tags: ${tags[*]})." >> "$GITHUB_STEP_SUMMARY"

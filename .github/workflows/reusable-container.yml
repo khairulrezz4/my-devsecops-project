@@ -1,0 +1,66 @@
+name: Reusable Container
+
+on:
+  workflow_call:
+    inputs:
+      context:
+        description: Docker build context with a tracked Dockerfile, relative to the repository root
+        required: true
+        type: string
+      image-name:
+        description: Image name under ghcr.io/<owner>/<repository>/
+        required: true
+        type: string
+      push:
+        description: Push to GHCR (never on pull requests or schedules)
+        required: false
+        type: boolean
+        default: false
+      severity-threshold:
+        description: 'Fail on image vulnerabilities at or above: low, medium, high, or critical'
+        required: false
+        type: string
+        default: high
+    outputs:
+      image:
+        description: Pushed image reference with digest, empty when not pushed
+        value: ${{ jobs.image.outputs.image }}
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build, scan, and publish image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and scan image
+        uses: $/.github/actions/build-scan-image
+        with:
+          context: ${{ inputs['context'] }}
+          image-name: ${{ inputs['image-name'] }}
+          severity-threshold: ${{ inputs['severity-threshold'] }}
+          local-tag: local/scan:${{ github.sha }}
+
+      - name: Push image to GHCR
+        id: push
+        if: >-
+          inputs['push'] &&
+          github.event_name != 'pull_request' &&
+          github.event_name != 'pull_request_target' &&
+          github.event_name != 'schedule'
+        uses: $/.github/actions/push-image
+        with:
+          image-name: ${{ inputs['image-name'] }}
+          local-tag: local/scan:${{ github.sha }}

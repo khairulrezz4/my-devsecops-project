@@ -1,0 +1,84 @@
+name: Deploy guard
+description: Validate deployment inputs and decide whether this ref may deploy
+
+inputs:
+  deploy-environment:
+    description: Orchestrator input deploy-environment
+    required: true
+  deploy-script:
+    description: Orchestrator input deploy-script
+    required: true
+  artifact-path:
+    description: Orchestrator input artifact-path
+    required: true
+  deploy-branches:
+    description: Orchestrator input deploy-branches
+    required: true
+
+outputs:
+  allowed:
+    description: true when this event and ref may deploy
+    value: ${{ steps.guard.outputs.allowed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validate deployment inputs
+      env:
+        DEPLOY_ENVIRONMENT: ${{ inputs['deploy-environment'] }}
+        DEPLOY_SCRIPT: ${{ inputs['deploy-script'] }}
+        ARTIFACT_PATH: ${{ inputs['artifact-path'] }}
+        DEPLOY_BRANCHES: ${{ inputs['deploy-branches'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ -z "$DEPLOY_ENVIRONMENT" || -z "$DEPLOY_SCRIPT" || -z "$ARTIFACT_PATH" ]]; then
+          echo "::error::deploy-enabled requires deploy-environment, deploy-script, and artifact-path."
+          exit 1
+        fi
+        IFS=',' read -ra branches <<< "$DEPLOY_BRANCHES"
+        count=0
+        for branch in "${branches[@]}"; do
+          branch="${branch//[[:space:]]/}"
+          [[ -z "$branch" ]] && continue
+          if [[ ! "$branch" =~ ^refs/(heads|tags)/[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::deploy-branches entries must be exact refs such as refs/heads/main: $branch"
+            exit 1
+          fi
+          count=$((count + 1))
+        done
+        if (( count == 0 )); then
+          echo "::error::deploy-enabled requires at least one deploy-branches entry."
+          exit 1
+        fi
+
+    - name: Evaluate deploy branch guard
+      id: guard
+      env:
+        DEPLOY_BRANCHES: ${{ inputs['deploy-branches'] }}
+        EVENT_NAME: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        allowed=false
+        case "$EVENT_NAME" in
+          pull_request|pull_request_target|schedule)
+            reason="event $EVENT_NAME never deploys"
+            ;;
+          *)
+            reason="$REF is not listed in deploy-branches"
+            IFS=',' read -ra branches <<< "$DEPLOY_BRANCHES"
+            for branch in "${branches[@]}"; do
+              branch="${branch//[[:space:]]/}"
+              if [[ -n "$branch" && "$branch" == "$REF" ]]; then
+                allowed=true
+              fi
+            done
+            ;;
+        esac
+        echo "allowed=$allowed" >> "$GITHUB_OUTPUT"
+        if [[ "$allowed" != "true" ]]; then
+          echo "::notice::Deployment skipped: $reason."
+          echo "Deployment skipped: $reason." >> "$GITHUB_STEP_SUMMARY"
+        fi

@@ -80,6 +80,15 @@ def check_target(target: str) -> str | None:
     return None
 
 
+def check_local(target: str) -> str | None:
+    """Return why a ./ or $/ (same repository, running commit) reference is invalid, or None."""
+    if "@" in target:
+        return "local action/workflow must not include a ref"
+    if not Path(target.removeprefix("$/")).exists():
+        return "local action/workflow does not exist"
+    return None
+
+
 def validate_references() -> None:
     references: set[tuple[str, str]] = set()
     failures: list[str] = []
@@ -96,11 +105,9 @@ def validate_references() -> None:
             if not match:
                 continue
             target = match.group(1)
-            if target.startswith("./"):
-                if "@" in target:
-                    failures.append(f"{path}:{line_number}: local action/workflow must not include a ref")
-                elif not Path(target).exists():
-                    failures.append(f"{path}:{line_number}: local action/workflow does not exist: {target}")
+            if target.startswith(("./", "$/")):
+                if reason := check_local(target):
+                    failures.append(f"{path}:{line_number}: {reason}: {target}")
                 continue
             if "templates" in path.parts and target.endswith(TEMPLATE_PLACEHOLDER):
                 continue
