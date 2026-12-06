@@ -4,6 +4,16 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 06-12-2026 20:44 MYT - Warn about deploy environments in the caller template
+
+- `.github/templates/pipeline_dso.yaml` header now warns that the deploy
+  GitHub environment must exist with required reviewers and allowed branches
+  before `deploy-enabled: true`, because a missing one is created without
+  protection.
+- The header points to `python scripts/check_caller.py <app>`, run from this
+  repository, as the onboarding check.
+- Comments only. No input, trigger, permission, secret, or gate changed.
+
 ## 05-12-2026 22:17 MYT - Add planner, executor, and verifier pipeline agents
 
 - Added `.claude/agents/pipeline-planner.md` (Opus 5.5, medium effort,
