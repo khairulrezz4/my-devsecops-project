@@ -8,6 +8,11 @@
 # Replace REPLACE_WITH_RELEASE_SHA with the full commit SHA of a reviewed
 # release of the central workflow. The placeholder does not run.
 # Add a branch ruleset requiring pull requests to protected branches.
+# Before setting deploy-enabled: true, create the deploy-environment
+# GitHub environment with required reviewers and allowed branches. A
+# missing environment is created without protection.
+# From the central repository, run `python scripts/check_caller.py <app>`
+# until it passes.
 name: Application DevSecOps Pipeline
 
 on:
