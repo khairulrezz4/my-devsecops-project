@@ -4,7 +4,7 @@ description: Validate deployment inputs and decide whether this ref may deploy
 
 inputs:
   deploy-environment:
-    description: Orchestrator input deploy-environment
+    description: Orchestrator input deploy-environment. Must be empty when deploy-from-mapping is true
     required: true
   deploy-script:
     description: Orchestrator input deploy-script
@@ -13,13 +13,20 @@ inputs:
     description: Orchestrator input artifact-path
     required: true
   deploy-branches:
-    description: Orchestrator input deploy-branches
+    description: Orchestrator input deploy-branches. With deploy-from-mapping true, it must be empty or refs/heads/main and filters nothing
     required: true
+  deploy-from-mapping:
+    description: 'Orchestrator input deploy-from-mapping: true or false'
+    required: false
+    default: 'false'
 
 outputs:
   allowed:
     description: true when this event and ref may deploy
     value: ${{ steps.guard.outputs.allowed }}
+  environment:
+    description: Environment chosen from deployment-targets.json. Set only when deploy-from-mapping is true and allowed is true, otherwise empty
+    value: ${{ steps.guard.outputs.environment }}
 
 runs:
   using: composite
@@ -30,9 +37,33 @@ runs:
         DEPLOY_SCRIPT: ${{ inputs['deploy-script'] }}
         ARTIFACT_PATH: ${{ inputs['artifact-path'] }}
         DEPLOY_BRANCHES: ${{ inputs['deploy-branches'] }}
+        DEPLOY_FROM_MAPPING: ${{ inputs['deploy-from-mapping'] }}
       shell: bash
       run: |
         set -euo pipefail
+        case "$DEPLOY_FROM_MAPPING" in
+          true)
+            if [[ -n "$DEPLOY_ENVIRONMENT" ]]; then
+              echo "::error::deploy-from-mapping requires an empty deploy-environment."
+              exit 1
+            fi
+            if [[ -z "$DEPLOY_SCRIPT" || -z "$ARTIFACT_PATH" ]]; then
+              echo "::error::deploy-from-mapping requires deploy-script and artifact-path."
+              exit 1
+            fi
+            branches="${DEPLOY_BRANCHES//[[:space:]]/}"
+            if [[ -n "$branches" && "$branches" != "refs/heads/main" ]]; then
+              echo "::error::deploy-from-mapping ignores deploy-branches; leave it empty or at refs/heads/main."
+              exit 1
+            fi
+            exit 0
+            ;;
+          false) ;;
+          *)
+            echo "::error::deploy-from-mapping must be true or false."
+            exit 1
+            ;;
+        esac
         if [[ -z "$DEPLOY_ENVIRONMENT" || -z "$DEPLOY_SCRIPT" || -z "$ARTIFACT_PATH" ]]; then
           echo "::error::deploy-enabled requires deploy-environment, deploy-script, and artifact-path."
           exit 1
@@ -57,28 +88,55 @@ runs:
       id: guard
       env:
         DEPLOY_BRANCHES: ${{ inputs['deploy-branches'] }}
+        DEPLOY_FROM_MAPPING: ${{ inputs['deploy-from-mapping'] }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         EVENT_NAME: ${{ github.event_name }}
         REF: ${{ github.ref }}
       shell: bash
       run: |
         set -euo pipefail
         allowed=false
+        environment=""
+        # Resolve on every event, so a bad mapping fails on the pull request before it can merge.
+        # No python -I: the script imports its sibling validate_pipeline_config.
+        if [[ "$DEPLOY_FROM_MAPPING" == "true" ]]; then
+          environment="$(python "$GITHUB_ACTION_PATH/../../../scripts/resolve_deploy_target.py" "$REF")"
+        fi
         case "$EVENT_NAME" in
           pull_request|pull_request_target|schedule)
             reason="event $EVENT_NAME never deploys"
             ;;
           *)
-            reason="$REF is not listed in deploy-branches"
-            IFS=',' read -ra branches <<< "$DEPLOY_BRANCHES"
-            for branch in "${branches[@]}"; do
-              branch="${branch//[[:space:]]/}"
-              if [[ -n "$branch" && "$branch" == "$REF" ]]; then
+            if [[ "$DEPLOY_FROM_MAPPING" == "true" ]]; then
+              reason="$REF matches no deployment target"
+              if [[ -n "$environment" ]]; then
+                if [[ "$REF" == refs/tags/* ]]; then
+                  if [[ -z "$DEFAULT_BRANCH" ]]; then
+                    echo "::error::The default branch is unknown, so the tagged commit cannot be checked."
+                    exit 1
+                  fi
+                  if ! git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"; then
+                    echo "::error::$REF is not on origin/$DEFAULT_BRANCH, or that cannot be checked; a mapped tag must point at a commit on the default branch."
+                    exit 1
+                  fi
+                fi
                 allowed=true
               fi
-            done
+            else
+              reason="$REF is not listed in deploy-branches"
+              IFS=',' read -ra branches <<< "$DEPLOY_BRANCHES"
+              for branch in "${branches[@]}"; do
+                branch="${branch//[[:space:]]/}"
+                if [[ -n "$branch" && "$branch" == "$REF" ]]; then
+                  allowed=true
+                fi
+              done
+            fi
             ;;
         esac
+        [[ "$allowed" == "true" ]] || environment=""
         echo "allowed=$allowed" >> "$GITHUB_OUTPUT"
+        echo "environment=$environment" >> "$GITHUB_OUTPUT"
         if [[ "$allowed" != "true" ]]; then
           echo "::notice::Deployment skipped: $reason."
           echo "Deployment skipped: $reason." >> "$GITHUB_STEP_SUMMARY"

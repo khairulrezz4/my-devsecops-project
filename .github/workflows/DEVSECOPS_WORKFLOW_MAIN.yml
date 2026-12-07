@@ -92,8 +92,13 @@ on:
         required: false
         type: boolean
         default: false
+      deploy-from-mapping:
+        description: Choose the environment from .github/pipeline/deployment-targets.json by git ref. Needs an empty deploy-environment
+        required: false
+        type: boolean
+        default: false
       deploy-environment:
-        description: Protected GitHub environment name
+        description: Protected GitHub environment name. Must be empty when deploy-from-mapping is true
         required: false
         type: string
         default: ''
@@ -103,7 +108,7 @@ on:
         type: string
         default: ''
       deploy-branches:
-        description: Comma-separated exact refs allowed to deploy, such as refs/heads/main
+        description: Comma-separated exact refs allowed to deploy, such as refs/heads/main. With deploy-from-mapping true, leave it at the default; the mapping filters refs
         required: false
         type: string
         default: refs/heads/main
@@ -128,6 +133,7 @@ jobs:
       contents: read
     outputs:
       deploy-allowed: ${{ steps.guard.outputs.allowed == 'true' }}
+      deploy-environment: ${{ steps.guard.outputs.environment }}
     steps:
       - name: Validate CI inputs
         uses: $/.github/actions/validate-ci-inputs
@@ -142,7 +148,15 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A tag's commit is checked against the default branch, so a tag run needs full history.
+          fetch-depth: ${{ inputs['deploy-from-mapping'] && startsWith(github.ref, 'refs/tags/') && '0' || '1' }}
           persist-credentials: false
+
+      - name: Set up Python for pipeline checks
+        uses: $/.github/actions/setup-runtime
+        with:
+          runtime: python
+          runtime-version: '3.12'
 
       - name: Check deploy guard
         id: guard
@@ -153,18 +167,13 @@ jobs:
           deploy-script: ${{ inputs['deploy-script'] }}
           artifact-path: ${{ inputs['artifact-path'] }}
           deploy-branches: ${{ inputs['deploy-branches'] }}
+          deploy-from-mapping: ${{ inputs['deploy-from-mapping'] }}
 
       - name: Validate deployment script
         if: inputs['deploy-enabled']
         uses: $/.github/actions/validate-deploy-script
         with:
           deploy-script: ${{ inputs['deploy-script'] }}
-
-      - name: Set up Python for pipeline checks
-        uses: $/.github/actions/setup-runtime
-        with:
-          runtime: python
-          runtime-version: '3.12'
 
       - name: Validate pipeline files
         uses: $/.github/actions/validate-pipeline
@@ -245,6 +254,7 @@ jobs:
     if: >-
       inputs['deploy-enabled'] &&
       needs.initialization.outputs['deploy-allowed'] == 'true' &&
+      (inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment']) != '' &&
       github.event_name != 'pull_request' &&
       github.event_name != 'pull_request_target' &&
       github.event_name != 'schedule'
@@ -257,4 +267,4 @@ jobs:
       artifact-name: ${{ inputs['artifact-name'] }}
       artifact-sha256: ${{ needs.ci.outputs['artifact-sha256'] }}
       deploy-script: ${{ inputs['deploy-script'] }}
-      deploy-environment: ${{ inputs['deploy-environment'] }}
+      deploy-environment: ${{ inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment'] }}

@@ -2,9 +2,20 @@
   "version": 1,
   "targets": [
     {
-      "environment": "production",
+      "environment": "staging",
       "branchPatterns": [
         "main"
+      ],
+      "provider": "",
+      "target": "",
+      "deployCommand": "",
+      "requiresApproval": true
+    },
+    {
+      "environment": "production",
+      "branchPatterns": [],
+      "tagPatterns": [
+        "v*"
       ],
       "provider": "",
       "target": "",

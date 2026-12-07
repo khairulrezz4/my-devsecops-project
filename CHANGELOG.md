@@ -4,6 +4,20 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 07-12-2026 19:44 MYT - Choose the deployment environment from the git ref
+
+- Added the opt-in input `deploy-from-mapping` (default `false`). When `true`,
+  `deployment-targets.json` picks the environment by ref and replaces the
+  `deploy-branches` filter: `main` to `staging`, `v*` tags to `production`. A
+  tag whose commit is not on the default branch fails.
+- Added `scripts/resolve_deploy_target.py`, the `deploy-environment`
+  output of `initialization`, and `DEPLOY_ENVIRONMENT` in the deploy step.
+  `cd` now also needs a non-empty environment name.
+- The caller template triggers on `v*` tags. `check_caller.py` checks the
+  mapping settings. Added `tests/test_deploy_guard.py`.
+- Callers that leave `deploy-from-mapping` as `false` behave as before.
+- No permission, secret, or scan threshold changed.
+
 ## 07-12-2026 19:28 MYT - Make check names language-neutral and add an image build and a gate
 
 - Renamed checks: `Security` is now `Secret scan` and `CodeQL scan`, and the

@@ -22,7 +22,9 @@ TEMPLATE = Path(".github/templates/pipeline_dso.yaml")
 LEVELS = {"read": 1, "write": 2}
 MANUAL_SETTINGS = """Settings this check cannot see; make them in GitHub:
 - A branch ruleset requiring pull requests on protected branches.
-- A protected environment with reviewers before deploy-enabled: true.
+- A protected environment with reviewers before deploy-enabled: true. With
+  deploy-from-mapping: true, protect each environment in
+  deployment-targets.json, and add a tag ruleset for v* tags.
 - A code security license for CodeQL on a private repository."""
 
 
@@ -89,7 +91,10 @@ def check_call(name: str, job: dict, central: Path, slug: str) -> list[str]:
     needed = required_permissions(called)
     if granted != needed:
         errors.append(f"job {name}: permissions must be exactly {json.dumps(needed, sort_keys=True)}, found {json.dumps(granted, sort_keys=True)}")
-    if passed.get("deploy-enabled") is True and not (passed.get("deploy-environment") and passed.get("deploy-script")):
+    if passed.get("deploy-enabled") is True and passed.get("deploy-from-mapping") is True:
+        if passed.get("deploy-environment") or not passed.get("deploy-script"):
+            errors.append(f"job {name}: deploy-from-mapping needs deploy-script and an empty deploy-environment")
+    elif passed.get("deploy-enabled") is True and not (passed.get("deploy-environment") and passed.get("deploy-script")):
         errors.append(f"job {name}: deploy-enabled needs deploy-environment and deploy-script")
     return errors
 

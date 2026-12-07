@@ -19,7 +19,7 @@ the actual behavior: fix whichever is wrong in the same change.
 | `.github/actions/validate-pipeline/action.yml` | Composite: Configuration, YAML lint, JSON and pinned reference checks | Job `initialization` |
 | `.github/actions/validate-pipeline/yamllint.yml` | Central yamllint rules | `validate-pipeline` |
 | `.github/actions/validate-pipeline/requirements.txt` | Hash-pinned yamllint | `validate-pipeline` |
-| `.github/actions/deploy-guard/action.yml` | Composite: Deployment input validation and branch guard | Job `initialization` |
+| `.github/actions/deploy-guard/action.yml` | Composite: Deployment input validation, environment choice from the mapping, and ref guard | Job `initialization` |
 | `.github/actions/validate-ci-inputs/action.yml` | Composite: CI input validation | Job `initialization`, `reusable-ci.yml` |
 | `.github/actions/setup-runtime/action.yml` | Composite: Python or Node.js setup | Job `initialization`, `reusable-ci.yml` |
 | `.github/actions/package-artifact/action.yml` | Composite: Archive, SHA-256, upload | `reusable-ci.yml` |
@@ -35,17 +35,19 @@ the actual behavior: fix whichever is wrong in the same change.
 | `.github/actions/publish-release/action.yml` | Composite: Zip and create the release | `reusable-release.yml` |
 | `scripts/validate_pipeline_references.py` | JSON syntax and pinned `uses:` check | Job `initialization` |
 | `scripts/validate_pipeline_config.py` | JSON schema check | Job `initialization` |
+| `scripts/resolve_deploy_target.py` | Picks the environment for a git ref from `deployment-targets.json` | `deploy-guard`, when `deploy-from-mapping` is true |
 | `scripts/codeql_report.py` | HTML and PDF report from SARIF | Job `ghas-report` |
 | `scripts/codeql_gate.py` | Severity gate | Job `ghas-report` |
 | `scripts/dependency_gate.py` | Dependency severity gate from OSV-Scanner JSON | Job `dependencies` |
 | `scripts/check_caller.py` | Checks an application's calls to the central workflows at the pinned SHA | `tests/test_check_caller.py` |
 | `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py` |
 | `.github/pipeline/build-list.json` | Build intent (schema-checked only) | Job `initialization` |
-| `.github/pipeline/deployment-targets.json` | Environment intent (schema-checked only) | Job `initialization` |
+| `.github/pipeline/deployment-targets.json` | Environment by git ref; read when `deploy-from-mapping` is true, schema-checked always | Job `initialization` |
 | `tests/test_scripts.py` | Tests for the gates and reference check | `ci.yml` job `scripts` |
 | `tests/fixtures/osv-results.json` | Synthetic OSV-Scanner results for the dependency gate tests | `tests/test_scripts.py` |
 | `tests/test_check_docs.py` | Tests for the document check, including this repository's documents | `ci.yml` job `scripts` |
 | `tests/test_check_caller.py` | Tests for the caller check | `ci.yml` job `scripts` |
+| `tests/test_deploy_guard.py` | Tests for the mapping resolver and the deploy guard's real shell steps | `ci.yml` job `scripts` |
 | `tests/test_policy.py` | Workflow, template, script, and guide rules formerly kept as agent prose | `ci.yml` job `scripts` |
 | `tests/requirements.txt` | Hash-pinned PyYAML for the policy tests | `ci.yml` job `scripts` |
 | `POC/python/` | Sample application used by the self-test; its `Dockerfile` only tests the image job | `ci.yml` job `pipeline` |
@@ -73,7 +75,7 @@ flowchart TD
 | Build and test | `ci` | Build, test, package SHA-256 | |
 | Security scan | `secrets`, `security`, `ghas-report`, `dependencies` | Gitleaks, CodeQL, dependency review, OSV-Scanner, severity gates | SBOM, provenance |
 | Image build | `image` | Docker build and Trivy gate when `image-context` is set | Image is not pushed; SBOM, provenance |
-| Deploy | `cd` | Opt-in, branch guard, never on pull requests or schedules, environment rules, SHA-256 check | Monitoring, rollback |
+| Deploy | `cd` | Opt-in, ref guard or mapping, never on pull requests or schedules, environment rules, SHA-256 check | Monitoring, rollback |
 
 ### Deploy decision
 
@@ -87,17 +89,34 @@ flowchart TD
     OK -->|no| FIX["Fix the cause"]
     OK -->|yes| PR{"Pull request<br/>or schedule?"}
     PR -->|yes| DONE["Checks complete"]
-    PR -->|no| EN{"deploy-enabled and ref<br/>in deploy-branches?"}
+    PR -->|no| EN{"deploy-enabled?"}
     EN -->|no| DONE
-    EN -->|yes| ENV{"Environment<br/>rules allow?"}
+    EN -->|yes| MODE{"deploy-from-mapping?"}
+    MODE -->|no| LIST{"Ref in<br/>deploy-branches?"}
+    MODE -->|yes| MAP{"Ref matches one<br/>mapped target?"}
+    LIST -->|no| DONE
+    LIST -->|yes| ENV{"Environment<br/>rules allow?"}
+    MAP -->|no| DONE
+    MAP -->|yes| TAG{"Branch, or tag commit<br/>on default branch?"}
+    TAG -->|no| STOP["Run fails"]
+    TAG -->|yes| ENV
     ENV -->|no| BLOCK["Blocked"]
     ENV -->|yes| DEPLOY["Deploy"]
 ```
 
-With `deploy-enabled: true`, only a push or manual dispatch on a ref listed in
-`deploy-branches` (default `refs/heads/main`) reaches `cd`, and only after `ci`,
-`security`, and `image` succeed. Other refs skip `cd` with a notice; they do
-not fail the run. The environment's allowed branches and reviewers are a second
+With `deploy-enabled: true` and `deploy-from-mapping: false` (the default), only a
+push or manual dispatch on a ref listed in `deploy-branches` (default
+`refs/heads/main`) reaches `cd`, and only after `ci`, `security`, and `image`
+succeed. Other refs skip `cd` with a notice; they do not fail the run.
+
+With `deploy-from-mapping: true`, `.github/pipeline/deployment-targets.json`
+picks the environment from the ref and is the only ref filter. The default file
+maps branch `main` to `staging` and tags `v*` to `production`. A ref that
+matches no target skips `cd` with a notice. An ambiguous or malformed mapping
+fails the run, on pull requests too. A mapped tag whose commit is not on the
+default branch fails the run.
+
+In both modes, the environment's allowed branches and reviewers are a second
 layer.
 
 ### Call chain
@@ -128,7 +147,8 @@ flowchart TD
 ```
 
 Arrows are `needs:`. `cd` also needs the `deploy-allowed` output of
-`initialization`. Section 1 lists which job runs each script.
+`initialization`, and its `deploy-environment` output when the mapping picks the
+environment. Section 1 lists which job runs each script.
 
 `ci`, `security`, and `image` run in parallel. The orchestrator calls the other
 reusable workflows by `./` path, so they come from the same commit as the
@@ -149,7 +169,9 @@ job builds and scans an image but never pushes it.
 
 ## 3. Input mapping
 
-All inputs are declared on the orchestrator and passed through unchanged.
+All inputs are declared on the orchestrator and passed through unchanged. The one
+exception is `deploy-environment`: when it is empty, `cd` receives the
+environment chosen by the mapping.
 
 | Input | Type | Required | Default | Consumed by |
 | --- | --- | --- | --- | --- |
@@ -171,9 +193,10 @@ All inputs are declared on the orchestrator and passed through unchanged.
 | `image-severity-threshold` | string | no | `high` | Image: Trivy gate, `low`, `medium`, `high`, or `critical` |
 | `image-ignore-unfixed` | boolean | no | `false` | Image: pass the gate when every finding has no released fix |
 | `deploy-enabled` | boolean | no | `false` | Orchestrator |
-| `deploy-environment` | string | for deployment | `''` | CD |
+| `deploy-from-mapping` | boolean | no | `false` | Initialization: choose the environment from `deployment-targets.json` by git ref; needs an empty `deploy-environment` |
+| `deploy-environment` | string | for deployment unless `deploy-from-mapping` | `''` | CD; must be empty when `deploy-from-mapping` is true |
 | `deploy-script` | string | for deployment | `''` | CD |
-| `deploy-branches` | string | no | `refs/heads/main` | Initialization: comma-separated exact refs, no globs |
+| `deploy-branches` | string | no | `refs/heads/main` | Initialization: comma-separated exact refs, no globs; with `deploy-from-mapping` leave it empty or at the default, and it filters nothing |
 
 | Secret | Required | Consumed by |
 | --- | --- | --- |
@@ -183,6 +206,7 @@ All inputs are declared on the orchestrator and passed through unchanged.
 | --- | --- | --- |
 | `artifact-sha256` | `reusable-ci.yml`, re-exported by the orchestrator | CD and release input `artifact-sha256` |
 | `deploy-allowed` | Job `initialization` | Job `cd` condition |
+| `deploy-environment` | Job `initialization`; set only when `deploy-from-mapping` is true and the ref may deploy | Job `cd` input and condition, when the input `deploy-environment` is empty |
 | `image` | `reusable-container.yml` | Caller; pushed reference with digest, empty when not pushed |
 
 ### reusable-container.yml inputs
@@ -235,22 +259,43 @@ grants it.
 Steps run in this order and the first failure stops the run.
 
 1. Validates `runtime`, versions, and build and test settings.
-2. Checks out the application source.
-3. If `deploy-enabled`, requires `deploy-environment`, `deploy-script`,
-   `artifact-path`, and at least one `deploy-branches` entry in the form
-   `refs/heads/<name>` or `refs/tags/<name>`.
-4. If `deploy-enabled`, sets output `deploy-allowed` to `true` only when the
-   event is not `pull_request`, `pull_request_target`, or `schedule` and
-   `github.ref` exactly matches a `deploy-branches` entry. Otherwise it writes
-   the reason to the job summary.
-5. If `deploy-enabled`, requires `deploy-script` to be a tracked `.sh` file.
-6. Requires both files in `.github/pipeline/` with `version: 1`.
-7. Lints every tracked `.yml` and `.yaml` under `.github/` with
-   `yamllint --strict` and the central rules. Warnings fail, files need `---`,
-   and inline `yamllint` directives are rejected.
-8. Validates tracked JSON under `.github/`. Checks that `uses:` references in
-   YAML under `.github/` or `test/` are pinned to a full SHA (images to a
-   digest) and that remote commits exist.
+2. Checks out the application source. With `deploy-from-mapping` on a tag, it
+   fetches the full history, so the tag's commit can be checked against the
+   default branch.
+3. Sets up Python, which the deploy guard needs.
+4. If `deploy-enabled` and `deploy-from-mapping` is false, requires
+   `deploy-environment`, `deploy-script`, `artifact-path`, and at least one
+   `deploy-branches` entry in the form `refs/heads/<name>` or
+   `refs/tags/<name>`.
+5. If `deploy-enabled` and `deploy-from-mapping` is true, requires
+   `deploy-script` and `artifact-path`, an empty `deploy-environment`, and
+   `deploy-branches` that is empty or `refs/heads/main`.
+6. If `deploy-enabled` and `deploy-from-mapping` is false, sets output
+   `deploy-allowed` to `true` only when the event is not `pull_request`,
+   `pull_request_target`, or `schedule` and `github.ref` exactly matches a
+   `deploy-branches` entry. Otherwise it writes the reason to the job summary.
+7. If `deploy-enabled` and `deploy-from-mapping` is true,
+   `scripts/resolve_deploy_target.py` reads the mapping on every event, so a
+   bad mapping fails on a pull request. It checks every target and fails when
+   one is malformed or when two match the ref. `deploy-allowed` is `true` only
+   for an event that can deploy and a ref that matches one target. Then
+   `deploy-environment` holds that target's environment, and is empty
+   otherwise. A mapped tag also needs its commit to be on `origin/<default
+   branch>`; if not, or if that cannot be checked, the step fails.
+8. If `deploy-enabled`, requires `deploy-script` to be a tracked `.sh` file.
+9. Requires both files in `.github/pipeline/` with `version: 1`.
+10. Lints every tracked `.yml` and `.yaml` under `.github/` with
+    `yamllint --strict` and the central rules. Warnings fail, files need `---`,
+    and inline `yamllint` directives are rejected.
+11. Validates tracked JSON under `.github/`. Checks that `uses:` references in
+    YAML under `.github/` or `test/` are pinned to a full SHA (images to a
+    digest) and that remote commits exist.
+
+Mapping rules: a target has an `environment` (letters, digits, `.`, `_`, `/`,
+`-`), `branchPatterns` for `refs/heads/`, and optional `tagPatterns` for
+`refs/tags/`. A missing list is empty. A pattern uses the same characters plus
+`*`, which matches any characters except `/`. It may not start with `refs/` or
+hold `**`.
 
 The application repository's own workflows are checked too. Any floating
 reference fails the run. The `@REPLACE_WITH_RELEASE_SHA` placeholder is
@@ -304,15 +349,18 @@ and an expiry. Do not lower the threshold.
 
 ### cd
 
-Runs only when `deploy-enabled` is true, `deploy-allowed` is `true`, `ci`,
-`security`, and `image` succeed, and the event is not `pull_request`,
-`pull_request_target`, or `schedule`.
+Runs only when `deploy-enabled` is true, `deploy-allowed` is `true`, the
+environment name (the input `deploy-environment`, or the mapped one) is not
+empty, `ci`, `security`, and `image` succeed, and the event is not
+`pull_request`, `pull_request_target`, or `schedule`. The name check stops `cd`
+from running without environment protection.
 
 1. Binds to the GitHub environment. One deployment per environment at a time.
 2. Requires `deploy-script` to be a tracked regular `.sh` file inside the
    repository.
 3. `verify-package` downloads the package, verifies its SHA-256, and unpacks it.
-4. Runs the script with `ARTIFACT_PATH` set to the unpacked directory.
+4. Runs the script with `ARTIFACT_PATH` set to the unpacked directory and
+   `DEPLOY_ENVIRONMENT` set to the environment name.
 
 No secrets are passed to CD. The script should use OIDC for credentials.
 
@@ -379,20 +427,27 @@ the Security tab remains the restricted view.
    `.github/workflows/`.
 2. Copy both files from `.github/pipeline/`.
 3. Replace `REPLACE_WITH_RELEASE_SHA` with a reviewed commit SHA.
-4. Set the inputs in section 3.
+4. Set the inputs in section 3. To pick the environment from the git ref, set
+   `deploy-from-mapping: true` and leave `deploy-environment` empty; edit
+   `.github/pipeline/deployment-targets.json` first.
 5. Pin the application's own actions to full SHAs.
 6. From this repository, run `python scripts/check_caller.py <app>` until it
    passes. On success it lists the GitHub settings in steps 7 and 8.
 7. Add a branch ruleset that requires pull requests on protected branches.
 8. Before enabling deployment, create the GitHub environment with required
    reviewers and allowed branches. A missing environment is created without
-   protection.
+   protection. With the default mapping, protect `staging` for branch `main` and
+   `production` for tags `v*`, each with reviewers. Add a tag ruleset for `v*`
+   so that only trusted people can create or move these tags. Each environment
+   has its own OIDC subject, so the cloud trust policy must allow each one
+   separately.
 9. Optional: to publish an image or a release, add a caller job that
    `needs: devsecops` and calls `reusable-container.yml` or
    `reusable-release.yml` at the same SHA, with the permissions in section 4.
    For releases, add `tags` to the caller's `push` trigger and gate the job on
    `startsWith(github.ref, 'refs/tags/')`. A package pushed for the first time
-   is private; make it public in the package settings if users pull it.
+   is private; make it public in the package settings if users pull it. The
+   caller template already triggers on `v*` tags.
 
 Check names change when a caller moves to this version: `Security` is now
 `Secret scan` and `CodeQL scan`, and `Image Build Step` is new. Update the
@@ -408,10 +463,20 @@ no longer exist.
   GitHub Enterprise Server.
 - `scripts/check_caller.py` runs only when someone runs it; the pipeline does
   not check its own caller.
-- The JSON files do not drive anything. `buildCommand`, `branchPatterns`,
-  `deployCommand`, and `requiresApproval` are neither executed nor enforced.
+- `build-list.json` drives nothing. In `deployment-targets.json`, only
+  `environment`, `branchPatterns`, and `tagPatterns` are used, and only when
+  `deploy-from-mapping` is true. `deployCommand`, `requiresApproval`,
+  `provider`, and `target` are neither executed nor enforced.
 - `deploy-branches` matches exact refs only. Approvals for deployment come
   only from the GitHub environment settings.
+- The mapping is read from the commit that is running, so whoever can change
+  it on a branch can change it for that run. Environment rules and the tag
+  ruleset are the real boundary. The check that a tag's commit is on the
+  default branch catches mistakes, not attackers.
+- A new tag on an old `main` commit deploys that old code.
+- A tag run builds the package again, so `production` does not get the exact
+  package that was tested in `staging`.
+- `ci.yml` does not exercise deployment.
 - The weekly schedule in the caller template runs every check but never
   deploys.
 - Direct pushes are blocked only by repository rulesets.
