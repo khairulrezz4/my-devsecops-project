@@ -4,6 +4,17 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 07-12-2026 19:22 MYT - Make main the only long-lived branch
+
+- The caller template and `ci.yml` run on pull requests to `main` only. Pull
+  requests to `develop` or `release/**` no longer trigger a pull request run.
+  Every branch push still runs the checks.
+- `deployment-targets.json` keeps only the `production` target for `main`.
+- `guardrails.md` R2 and R3 name only `main`. The pull request agent defaults
+  to `main` as the base branch. The guide states the branch model.
+- Added a policy test for the trigger branches.
+- No permission, secret, or gate threshold changed.
+
 ## 07-12-2026 18:54 MYT - Add guardrails for Claude Code
 
 - Added `guardrails.md`: rules for secrets, git and remote state, external

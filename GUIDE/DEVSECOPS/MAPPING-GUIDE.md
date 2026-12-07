@@ -75,7 +75,8 @@ flowchart TD
 ### Deploy decision
 
 Triggers are those in the caller template: push, pull request, manual dispatch,
-and a weekly schedule.
+and a weekly schedule. `main` is the only long-lived branch. Pull requests
+target it, and every branch push runs the checks.
 
 ```mermaid
 flowchart TD

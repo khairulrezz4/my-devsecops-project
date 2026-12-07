@@ -183,6 +183,13 @@ class TemplatePolicyTests(unittest.TestCase):
         cells = [cell.strip() for cell in row.strip("|").split("|")[1:]]
         self.assertEqual(dict(zip(columns, cells)), self.job["permissions"])
 
+    def test_main_is_the_only_pull_request_branch_and_every_push_runs(self):
+        for path in (TEMPLATE, ROOT / ".github/workflows/ci.yml"):
+            with self.subTest(path.name):
+                on = load(path)[True]
+                self.assertEqual(on["pull_request"]["branches"], ["main"])
+                self.assertEqual(on["push"]["branches"], ["**"])
+
 
 class GuidePolicyTests(unittest.TestCase):
     def test_documents_pass_check_docs(self):

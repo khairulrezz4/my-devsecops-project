@@ -25,8 +25,8 @@ nothing checks it, so a reviewer must.
 | ID | Rule | Enforced by |
 | --- | --- | --- |
 | R1 | Commit, push, tag, merge, or change remote state only after the user approves that exact action. Subagents never do it. | prompt |
-| R2 | `main` and `develop` change only through pull requests. | GitHub branch rules |
-| R3 | Do not force-push, hard-reset, delete a branch, or rewrite history unless the user approves that exact action. Then use `--force-with-lease`, never `--force`. | GitHub branch rules, on `main` and `develop` only |
+| R2 | `main` changes only through pull requests. | GitHub branch rules |
+| R3 | Do not force-push, hard-reset, delete a branch, or rewrite history unless the user approves that exact action. Then use `--force-with-lease`, never `--force`. | GitHub branch rules, on `main` only |
 
 ## External content
 
