@@ -4,6 +4,20 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 07-12-2026 20:49 MYT - List every job result in Pipeline Gate
+
+- `Pipeline Gate` now lists every other job of the run attempt, with result,
+  link, duration, and failed step, on the run's Summary page and in its log;
+  failed and unfinished jobs are always visible, with an icon before each
+  result. It is information only: the decision step is unchanged and still
+  runs first.
+- If the list cannot be built, the gate prints a warning and keeps its decision.
+- Added the action `job-summary`, the script `scripts/job_summary.py`, and
+  their tests; updated sections 1, 4, 5, and 8 of the guide.
+- Job `gate` in `ci.yml` now has `actions: read` (it had no permissions), so it
+  can read its own run's jobs; human security review is required before merge
+  or deployment.
+
 ## 07-12-2026 20:28 MYT - Replace after-push run cleanup with a daily schedule
 
 - Replaced the after-push cleanup of `reusable-cleanup.yml` with one daily job

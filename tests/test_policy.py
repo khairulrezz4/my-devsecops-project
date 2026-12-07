@@ -378,13 +378,27 @@ class PipelineGateTests(unittest.TestCase):
     def test_gate_needs_every_job_that_runs_on_every_event(self):
         self.assertEqual(set(self.gate["needs"]), set(self.jobs) - {"gate", "changelog"})
         self.assertEqual(self.gate["if"], "always()")
-        self.assertEqual(self.gate["permissions"], {})
+        self.assertEqual(self.gate["permissions"], {"actions": "read"})
 
     def test_gate_script_passes_only_when_every_job_succeeded(self):
         self.assertEqual(self.run_gate("success success"), 0)
         for results in ("success failure", "success cancelled", "success skipped", ""):
             with self.subTest(results):
                 self.assertNotEqual(self.run_gate(results), 0)
+
+    def test_gate_lists_jobs_after_a_decision_that_the_list_cannot_change(self):
+        decision, listing = self.gate["steps"]
+        self.assertEqual(self.gate["name"], "Pipeline Gate")
+        self.assertEqual(decision["name"], "Require every job to succeed")
+        self.assertEqual(decision["id"], "decision")
+        self.assertNotIn("if", decision)
+        self.assertEqual(listing["if"], "always()")
+        self.assertEqual(listing["uses"], "$/.github/actions/job-summary")
+        self.assertEqual(listing["with"], {"gate-outcome": "${{ steps.decision.outcome }}", "gate-name": self.gate["name"]})
+        for item in (self.gate, *self.gate["steps"]):
+            self.assertNotIn("continue-on-error", item)
+        for step in self.gate["steps"]:
+            self.assertNotIn("checkout", step.get("uses", ""))
 
 
 class ScriptPolicyTests(unittest.TestCase):

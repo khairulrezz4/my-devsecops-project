@@ -1,0 +1,22 @@
+---
+name: List job results
+description: List the result of every other job of the current run attempt in the step summary and the log; information only, never changes a decision; needs Python 3, the GitHub CLI, and a token with actions read
+
+inputs:
+  gate-outcome:
+    description: Outcome of the gate decision step, one of success, failure, cancelled, or skipped; only success reads as passed
+    required: true
+  gate-name:
+    description: Name of the gate job, which is left out of the list because it is still running
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: List job results
+      env:
+        GATE_OUTCOME: ${{ inputs['gate-outcome'] }}
+        GATE_NAME: ${{ inputs['gate-name'] }}
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: python -I "$GITHUB_ACTION_PATH/../../../scripts/job_summary.py"

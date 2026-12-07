@@ -88,9 +88,11 @@ jobs:
       - pipeline
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      actions: read
     steps:
       - name: Require every job to succeed
+        id: decision
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         shell: bash
@@ -107,3 +109,9 @@ jobs:
               exit 1
             fi
           done
+      - name: List job results
+        if: always()
+        uses: $/.github/actions/job-summary
+        with:
+          gate-outcome: ${{ steps.decision.outcome }}
+          gate-name: Pipeline Gate
