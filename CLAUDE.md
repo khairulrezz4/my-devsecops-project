@@ -1,4 +1,5 @@
 @.github/copilot-instructions.md
+@guardrails.md
 
 For a pipeline change, run this loop:
 

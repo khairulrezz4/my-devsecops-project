@@ -4,6 +4,15 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 07-12-2026 18:54 MYT - Add guardrails for Claude Code
+
+- Added `guardrails.md`: rules for secrets, git and remote state, external
+  content, and claims, each with an ID and the control that enforces it.
+- It covers only what `.github/copilot-instructions.md` and the tests do not.
+  Most rules are marked `prompt`, which means nothing checks them.
+- `CLAUDE.md` imports it, so it loads in every Claude Code session.
+- No tool, permission, secret, or gate changed.
+
 ## 07-12-2026 18:48 MYT - Add approval and compatibility checks to pipeline agents
 
 - `pipeline-executor` stops when its prompt lacks the plan or the user's
