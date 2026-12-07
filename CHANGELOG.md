@@ -4,6 +4,25 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 07-12-2026 20:28 MYT - Replace after-push run cleanup with a daily schedule
+
+- Replaced the after-push cleanup of `reusable-cleanup.yml` with one daily job
+  at 02:00 MYT, plus a manual start; the earlier 20:04 version was never
+  merged.
+- It deletes old completed `push`, `pull_request`, and `workflow_dispatch` runs
+  of one workflow on all feature branches, at most 200 per call. It keeps the
+  default, protected, tag, and reserved names (`main`, `master`, `develop`,
+  `release`, `release/*`, `v*`; letter case is ignored), forks, and the latest
+  commit of every branch.
+- Added the caller template `.github/templates/cleanup_dso.yaml` and the inputs
+  `workflow-file` and `dry-run`; a manual start only lists the runs unless the
+  checkbox is turned off.
+- The cleanup job and its caller job now need `actions: write` and
+  `contents: read`; human security review is required before merge or
+  deployment.
+- Rewrote the cleanup tests, extended the policy and caller tests to cover the
+  new template, and updated sections 1 to 5, 7, and 8 of the guide.
+
 ## 07-12-2026 20:17 MYT - Describe each composite action in a CONTEXT.md
 
 - Added a short `CONTEXT.md` to every folder under `.github/actions/`: what the

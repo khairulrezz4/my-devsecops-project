@@ -1,10 +1,16 @@
 ---
 name: Clean up runs
-description: Permanently delete old completed runs of this branch; needs Python 3.12 and a token with actions write
+description: Permanently delete old completed feature-branch runs of one workflow; needs Python 3.12 and a token with actions write and contents read
 
 inputs:
+  workflow-file:
+    description: File name of the workflow whose runs are cleaned, inside .github/workflows
+    required: true
   older-than-minutes:
     description: Delete runs that last finished more than this many minutes ago, 1 to 43200
+    required: true
+  dry-run:
+    description: Exactly true lists the runs, exactly false deletes them, anything else fails
     required: true
 
 runs:
@@ -12,13 +18,13 @@ runs:
   steps:
     - name: Delete old runs
       env:
+        WORKFLOW_FILE: ${{ inputs['workflow-file'] }}
         OLDER_THAN_MINUTES: ${{ inputs['older-than-minutes'] }}
-        BRANCH: ${{ github.ref_name }}
-        RUN_ID: ${{ github.run_id }}
+        DRY_RUN: ${{ inputs['dry-run'] }}
         REPOSITORY: ${{ github.repository }}
         GH_TOKEN: ${{ github.token }}
       shell: bash
       run: >-
         python -I "$GITHUB_ACTION_PATH/../../../scripts/cleanup_runs.py"
-        --repository="$REPOSITORY" --run-id="$RUN_ID" --branch="$BRANCH"
-        --older-than-minutes="$OLDER_THAN_MINUTES"
+        --repository="$REPOSITORY" --workflow-file="$WORKFLOW_FILE"
+        --older-than-minutes="$OLDER_THAN_MINUTES" --dry-run="$DRY_RUN"

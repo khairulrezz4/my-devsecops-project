@@ -17,6 +17,7 @@ HEAD = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_out
 TEMPLATE = (ROOT / ".github/templates/pipeline_dso.yaml").read_text(encoding="utf-8")
 CALLER = TEMPLATE.replace("REPLACE_WITH_RELEASE_SHA", HEAD)
 ORCHESTRATOR = yaml.safe_load((ROOT / ".github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml").read_text(encoding="utf-8"))
+CLEANUP = (ROOT / ".github/templates/cleanup_dso.yaml").read_text(encoding="utf-8").replace("REPLACE_WITH_RELEASE_SHA", HEAD)
 BUILD = '{"version": 1, "artifacts": [{"name": "web-dist", "path": "dist"}]}'
 
 
@@ -83,6 +84,21 @@ class CallerTests(unittest.TestCase):
         older = yaml.safe_load(yaml.safe_dump(ORCHESTRATOR))
         del older[True]["workflow_call"]["inputs"]["deploy-from-mapping"]
         self.assertFails(self.check_mapped(self.mapped(), older), "'deploy-from-mapping' is not declared")
+
+    def check_cleanup(self, cleanup=CLEANUP):
+        # HEAD still holds the old cleanup inputs before this change is committed, so read the working tree.
+        def working_tree(central, commit, path):
+            return yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+
+        with mock.patch.object(check_caller, "show", side_effect=working_tree):
+            return self.check(extra={".github/workflows/cleanup_dso.yaml": cleanup, ".github/pipeline/build-list.json": BUILD})
+
+    def test_filled_cleanup_template_passes(self):
+        self.assertEqual(self.check_cleanup(), [])
+
+    def test_cleanup_job_without_contents_read_fails(self):
+        errors = self.check_cleanup(CLEANUP.replace("      contents: read\n", "", 1))
+        self.assertFails(errors, "permissions must be exactly")
 
     def test_secrets_inherit_fails(self):
         caller = CALLER.replace("    with:\n      runtime: node", "    secrets: inherit\n    with:\n      runtime: node")

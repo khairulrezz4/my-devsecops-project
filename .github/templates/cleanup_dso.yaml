@@ -1,0 +1,41 @@
+---
+# Optional. Copy this file to an application repository as:
+# .github/workflows/cleanup_dso.yaml
+#
+# Every day at 02:00 MYT it permanently deletes old completed pipeline runs
+# of feature branches, with their logs and artifacts. This cannot be undone.
+# Read "cleanup" in section 5 and the limits in section 8 of the guide first.
+# Replace REPLACE_WITH_RELEASE_SHA as in pipeline_dso.yaml.
+# After the merge and before the first 02:00, start it by hand with dry-run
+# on, and read the list. Disable the workflow if the list is wrong.
+name: Application Run Cleanup
+
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: List the runs and delete nothing
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dso-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Clean up old runs
+    permissions:
+      actions: write
+      contents: read
+    uses: khairulrezz4/my-devsecops-project/.github/workflows/reusable-cleanup.yml@REPLACE_WITH_RELEASE_SHA
+    with:
+      workflow-file: pipeline_dso.yaml
+      # Only a schedule sets false by itself. format() keeps a missing manual value empty, which never deletes.
+      dry-run: ${{ github.event_name == 'schedule' && 'false' || format('{0}', inputs['dry-run']) }}
