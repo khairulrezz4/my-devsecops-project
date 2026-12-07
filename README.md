@@ -12,5 +12,5 @@ python -m pip install --require-hashes -r tests/requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-The Python pipeline POC is in `POC/python`. `.github/workflows/ci.yml` runs it
+The sample application is in `POC/python`. `.github/workflows/ci.yml` runs it
 through the orchestrator with deployment disabled.

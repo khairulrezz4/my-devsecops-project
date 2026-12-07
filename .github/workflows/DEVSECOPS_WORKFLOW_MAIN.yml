@@ -72,6 +72,21 @@ on:
         required: false
         type: string
         default: build-artifact
+      image-context:
+        description: Docker build context with a tracked Dockerfile, relative to the repository root. Empty builds no image
+        required: false
+        type: string
+        default: ''
+      image-severity-threshold:
+        description: 'Fail on image vulnerabilities at or above: low, medium, high, or critical'
+        required: false
+        type: string
+        default: high
+      image-ignore-unfixed:
+        description: Pass the Trivy gate when every finding has no released fix; findings stay in image-scan-results
+        required: false
+        type: boolean
+        default: false
       deploy-enabled:
         description: Enable deployment (ignored on pull requests)
         required: false
@@ -189,12 +204,44 @@ jobs:
     secrets:
       gitleaks-license: ${{ secrets['gitleaks-license'] }}
 
+  # No job-level if: the job always runs, so a skipped state can never reach cd.
+  image:
+    name: Image Build Step
+    needs: initialization
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Report that no image is configured
+        if: inputs['image-context'] == ''
+        shell: bash
+        run: echo "::notice::No image-context is set; no image was built."
+
+      - name: Check out source
+        if: inputs['image-context'] != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and scan image
+        if: inputs['image-context'] != ''
+        uses: $/.github/actions/build-scan-image
+        with:
+          context: ${{ inputs['image-context'] }}
+          image-name: image
+          severity-threshold: ${{ inputs['image-severity-threshold'] }}
+          ignore-unfixed: ${{ inputs['image-ignore-unfixed'] }}
+          local-tag: local/scan:${{ github.sha }}
+          results-artifact: image-scan-results
+
   cd:
     name: Deployment Step
     needs:
       - initialization
       - ci
       - security
+      - image
     if: >-
       inputs['deploy-enabled'] &&
       needs.initialization.outputs['deploy-allowed'] == 'true' &&

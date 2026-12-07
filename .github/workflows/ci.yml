@@ -60,7 +60,7 @@ jobs:
           fi
 
   pipeline:
-    name: Python POC
+    name: Pipeline
     permissions:
       actions: read
       contents: read
@@ -77,3 +77,33 @@ jobs:
       artifact-path: POC/python/dist
       artifact-name: python-poc
       codeql-languages: python
+      image-context: POC/python
+
+  gate:
+    name: Pipeline Gate
+    # A skipped required check counts as passed, so this must always run.
+    if: always()
+    needs:
+      - scripts
+      - pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -ra results <<< "$RESULTS"
+          if (( ${#results[@]} == 0 )); then
+            echo "::error::No job results were found."
+            exit 1
+          fi
+          for result in "${results[@]}"; do
+            if [[ "$result" != "success" ]]; then
+              echo "::error::A required job ended with: $result"
+              exit 1
+            fi
+          done

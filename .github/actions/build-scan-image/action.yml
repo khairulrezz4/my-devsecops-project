@@ -18,6 +18,10 @@ inputs:
   local-tag:
     description: Local tag for the built image
     required: true
+  results-artifact:
+    description: Artifact name for the Trivy results, unique in the run
+    required: false
+    default: trivy-results
 
 runs:
   using: composite
@@ -106,7 +110,7 @@ runs:
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: trivy-results
+        name: ${{ inputs['results-artifact'] }}
         path: ${{ runner.temp }}/trivy/results.json
         if-no-files-found: ignore
         retention-days: 1

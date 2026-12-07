@@ -4,6 +4,17 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 07-12-2026 19:28 MYT - Make check names language-neutral and add an image build and a gate
+
+- Renamed checks: `Security` is now `Secret scan` and `CodeQL scan`, and the
+  self-test job `Python POC` is now `Pipeline`. Callers must update required
+  checks.
+- Added optional inputs `image-context`, `image-severity-threshold`, and
+  `image-ignore-unfixed`, and the job `Image Build Step`. It always runs and
+  builds nothing without `image-context`.
+- Added `Pipeline Gate` to `ci.yml`: the one check to require for merging.
+- No threshold, secret, or caller permission changed.
+
 ## 07-12-2026 19:22 MYT - Make main the only long-lived branch
 
 - The caller template and `ci.yml` run on pull requests to `main` only. Pull
