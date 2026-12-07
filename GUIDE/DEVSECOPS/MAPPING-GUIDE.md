@@ -15,7 +15,7 @@ the actual behavior: fix whichever is wrong in the same change.
 | `.github/workflows/reusable-cd.yml` | Verify package and deploy | Orchestrator job `cd` |
 | `.github/workflows/reusable-container.yml` | Build, scan, and push a container image to GHCR | Application caller job, optional |
 | `.github/workflows/reusable-release.yml` | Verify package and publish it as a GitHub release asset | Application caller job, optional |
-| `.github/workflows/ci.yml` | Self-test of this repository; pull requests also need a `CHANGELOG.md` entry | Push, pull request, manual |
+| `.github/workflows/ci.yml` | Self-test of this repository; job `gate` (`Pipeline Gate`) is the one check to require for merging; pull requests also need a `CHANGELOG.md` entry | Push, pull request, manual |
 | `.github/actions/validate-pipeline/action.yml` | Composite: Configuration, YAML lint, JSON and pinned reference checks | Job `initialization` |
 | `.github/actions/validate-pipeline/yamllint.yml` | Central yamllint rules | `validate-pipeline` |
 | `.github/actions/validate-pipeline/requirements.txt` | Hash-pinned yamllint | `validate-pipeline` |
@@ -23,13 +23,13 @@ the actual behavior: fix whichever is wrong in the same change.
 | `.github/actions/validate-ci-inputs/action.yml` | Composite: CI input validation | Job `initialization`, `reusable-ci.yml` |
 | `.github/actions/setup-runtime/action.yml` | Composite: Python or Node.js setup | Job `initialization`, `reusable-ci.yml` |
 | `.github/actions/package-artifact/action.yml` | Composite: Archive, SHA-256, upload | `reusable-ci.yml` |
-| `.github/actions/secret-scan/action.yml` | Composite: Gitleaks | Job `security` |
+| `.github/actions/secret-scan/action.yml` | Composite: Gitleaks | Job `secrets` |
 | `.github/actions/codeql-scan/action.yml` | Composite: CodeQL analysis and SARIF upload | Job `security` |
 | `.github/actions/codeql-report/action.yml` | Composite: Report and CodeQL severity gate | Job `ghas-report` |
 | `.github/actions/dependency-scan/action.yml` | Composite: Dependency review, OSV-Scanner, severity gate | Job `dependencies` |
 | `.github/actions/validate-deploy-script/action.yml` | Composite: Deploy script validation | Job `initialization`, `reusable-cd.yml` |
 | `.github/actions/verify-package/action.yml` | Composite: Download, SHA-256 check, unpack | `reusable-cd.yml`, `reusable-release.yml` |
-| `.github/actions/build-scan-image/action.yml` | Composite: Image build and Trivy gate | `reusable-container.yml` |
+| `.github/actions/build-scan-image/action.yml` | Composite: Image build and Trivy gate | `reusable-container.yml`, orchestrator job `image` |
 | `.github/actions/push-image/action.yml` | Composite: GHCR push | `reusable-container.yml` |
 | `.github/actions/validate-release/action.yml` | Composite: Tag, asset name and digest checks | `reusable-release.yml` |
 | `.github/actions/publish-release/action.yml` | Composite: Zip and create the release | `reusable-release.yml` |
@@ -48,7 +48,7 @@ the actual behavior: fix whichever is wrong in the same change.
 | `tests/test_check_caller.py` | Tests for the caller check | `ci.yml` job `scripts` |
 | `tests/test_policy.py` | Workflow, template, script, and guide rules formerly kept as agent prose | `ci.yml` job `scripts` |
 | `tests/requirements.txt` | Hash-pinned PyYAML for the policy tests | `ci.yml` job `scripts` |
-| `POC/python/` | Sample application used by the self-test | `ci.yml` job `pipeline` |
+| `POC/python/` | Sample application used by the self-test; its `Dockerfile` only tests the image job | `ci.yml` job `pipeline` |
 | `.github/dependabot.yml` | Weekly action updates, 7-day cooldown | Dependabot |
 
 ## 2. Architecture and call chain
@@ -60,8 +60,10 @@ flowchart TD
     CODE["Commit or<br/>pull request"] --> INIT["1. Initialization"]
     INIT --> CI["2a. Build and test"]
     INIT --> SEC["2b. Security scan"]
+    INIT --> IMG["2c. Image build"]
     CI --> CD["3. Deploy"]
     SEC --> CD
+    IMG --> CD
 ```
 
 | Stage | Job | Controls | Gaps (not implemented or manual) |
@@ -69,13 +71,15 @@ flowchart TD
 | Commit or pull request | | Branch ruleset (repository setting) | Planning and threat modelling |
 | Initialization | `initialization` | Inputs, deploy script, configuration, YAML lint, JSON, pinned references | Caller check runs manually (`scripts/check_caller.py`) |
 | Build and test | `ci` | Build, test, package SHA-256 | |
-| Security scan | `security`, `ghas-report`, `dependencies` | Gitleaks, CodeQL, dependency review, OSV-Scanner, severity gates | SBOM, provenance |
+| Security scan | `secrets`, `security`, `ghas-report`, `dependencies` | Gitleaks, CodeQL, dependency review, OSV-Scanner, severity gates | SBOM, provenance |
+| Image build | `image` | Docker build and Trivy gate when `image-context` is set | Image is not pushed; SBOM, provenance |
 | Deploy | `cd` | Opt-in, branch guard, never on pull requests or schedules, environment rules, SHA-256 check | Monitoring, rollback |
 
 ### Deploy decision
 
 Triggers are those in the caller template: push, pull request, manual dispatch,
-and a weekly schedule.
+and a weekly schedule. `main` is the only long-lived branch. Pull requests
+target it, and every branch push runs the checks.
 
 ```mermaid
 flowchart TD
@@ -91,9 +95,10 @@ flowchart TD
 ```
 
 With `deploy-enabled: true`, only a push or manual dispatch on a ref listed in
-`deploy-branches` (default `refs/heads/main`) reaches `cd`. Other refs skip
-`cd` with a notice; they do not fail the run. The environment's allowed
-branches and reviewers are a second layer.
+`deploy-branches` (default `refs/heads/main`) reaches `cd`, and only after `ci`,
+`security`, and `image` succeed. Other refs skip `cd` with a notice; they do
+not fail the run. The environment's allowed branches and reviewers are a second
+layer.
 
 ### Call chain
 
@@ -110,20 +115,24 @@ flowchart TD
     SELFTEST -->|"uses ./ path"| MAIN
     MAIN --> INIT["initialization"]
     INIT --> CI["ci: reusable-ci.yml"]
-    INIT --> SEC["security: reusable-security.yml<br/>security, ghas-report, dependencies"]
+    INIT --> SEC["security: reusable-security.yml<br/>secrets, security, ghas-report, dependencies"]
+    INIT --> IMG["image: build-scan-image"]
     CI --> CD["cd: reusable-cd.yml"]
     SEC --> CD
+    IMG --> CD
     UNIT -.->|runs| TESTS["tests/"]
-    CALLER -->|"optional job, needs: devsecops"| IMG["reusable-container.yml"]
+    UNIT --> GATE["ci.yml<br/>job: gate"]
+    SELFTEST --> GATE
+    CALLER -->|"optional job, needs: devsecops"| CONT["reusable-container.yml"]
     CALLER -->|"optional job, needs: devsecops"| REL["reusable-release.yml"]
 ```
 
 Arrows are `needs:`. `cd` also needs the `deploy-allowed` output of
 `initialization`. Section 1 lists which job runs each script.
 
-`ci` and `security` run in parallel. The orchestrator calls the other reusable
-workflows by `./` path, so they come from the same commit as the orchestrator.
-Composite actions are called by `$/` path, which resolves to this repository at
+`ci`, `security`, and `image` run in parallel. The orchestrator calls the other
+reusable workflows by `./` path, so they come from the same commit as the
+orchestrator. Composite actions are called by `$/` path, which resolves to this repository at
 the running commit, even from an application repository. Actions run scripts
 from `scripts/` inside their own downloaded copy, outside the workspace, so
 scripts match that commit too. Application repositories do not copy scripts.
@@ -135,7 +144,8 @@ composite action under `.github/actions/`.
 `reusable-container.yml` and `reusable-release.yml` are called directly by
 application caller jobs that need the `devsecops` job, so they run only after
 every check passes. They sit outside the orchestrator so that only callers who
-publish grant `packages: write` or `contents: write`.
+publish grant `packages: write` or `contents: write`. The orchestrator's `image`
+job builds and scans an image but never pushes it.
 
 ## 3. Input mapping
 
@@ -157,6 +167,9 @@ All inputs are declared on the orchestrator and passed through unchanged.
 | `codeql-build-mode` | string | no | `none` | Security: `none` or `autobuild` |
 | `codeql-severity-threshold` | string | no | `'7.0'` | Security: 0 to 10 |
 | `dependency-severity-threshold` | string | no | `high` | Security: `low`, `moderate`, `high`, or `critical` |
+| `image-context` | string | no | `''` | Image: Docker build context with a tracked `Dockerfile`; empty builds no image |
+| `image-severity-threshold` | string | no | `high` | Image: Trivy gate, `low`, `medium`, `high`, or `critical` |
+| `image-ignore-unfixed` | boolean | no | `false` | Image: pass the gate when every finding has no released fix |
 | `deploy-enabled` | boolean | no | `false` | Orchestrator |
 | `deploy-environment` | string | for deployment | `''` | CD |
 | `deploy-script` | string | for deployment | `''` | CD |
@@ -199,7 +212,9 @@ Workflow-level default is `contents: read` everywhere.
 | Caller job (must grant) | read | read | write | read | write |
 | `initialization` | | read | | | |
 | `ci` | | read | | | |
-| `security` | read | read | | read | write |
+| `secrets` | | read | | | |
+| `security` | read | read | | | write |
+| `image` | | read | | | |
 | `ghas-report` | | read | | | |
 | `dependencies` | read | read | | | write |
 | `cd` / `deploy` | read | read | write | | |
@@ -210,6 +225,8 @@ Workflow-level default is `contents: read` everywhere.
 | `reusable-release.yml` caller job and `release` | `actions: read`, `contents: write` |
 
 The caller job must grant the full first row, even when deployment is disabled.
+The `security` job does not request `pull-requests`; only the orchestrator call
+grants it.
 
 ## 5. Stage behavior
 
@@ -249,21 +266,25 @@ accepted only inside a `templates/` directory.
 Command inputs are executed as shell code. Set them only to fixed values in the
 caller. Never build them from event data such as titles or branch names.
 
+### secrets
+
+The Gitleaks CLI (version and SHA-256 pinned) scans the pull request range
+`base.sha..head.sha`, or the full history on other events. It runs on every
+event, whatever `codeql-languages` is.
+
 ### security and ghas-report
 
-1. The Gitleaks CLI (version and SHA-256 pinned) scans the pull request range
-   `base.sha..head.sha`, or the full history on other events.
-2. CodeQL analyzes and uploads artifact `codeql-sarif`.
-3. `ghas-report` builds artifact `ghas-report`, then enforces the gate.
+1. CodeQL analyzes and uploads artifact `codeql-sarif`.
+2. `ghas-report` builds artifact `ghas-report`, then enforces the gate.
 
 The gate fails on an unsuppressed finding with security severity at or above the
 threshold, or with level `error` and no severity. It also fails when no SARIF
-file exists. With `codeql-languages: none`, CodeQL and `ghas-report` are
-skipped and Gitleaks still runs.
+file exists. With `codeql-languages: none`, the job `security` passes with a
+notice, `ghas-report` is skipped, and `secrets` still runs.
 
 ### dependencies
 
-Runs in parallel with `security`, on every event.
+Runs in parallel with `secrets` and `security`, on every event.
 
 1. Validates `dependency-severity-threshold`.
 2. On `pull_request`, `dependency-review-action` fails on newly added
@@ -283,8 +304,8 @@ and an expiry. Do not lower the threshold.
 
 ### cd
 
-Runs only when `deploy-enabled` is true, `deploy-allowed` is `true`, `ci` and
-`security` succeed, and the event is not `pull_request`,
+Runs only when `deploy-enabled` is true, `deploy-allowed` is `true`, `ci`,
+`security`, and `image` succeed, and the event is not `pull_request`,
 `pull_request_target`, or `schedule`.
 
 1. Binds to the GitHub environment. One deployment per environment at a time.
@@ -297,6 +318,22 @@ No secrets are passed to CD. The script should use OIDC for credentials.
 
 Any failed step stops its job. Environment approval applies only if the
 environment is configured to require it.
+
+### image (orchestrator job)
+
+The job `image` (`Image Build Step`) always runs, so a skipped state can never
+reach `cd`. It runs on pull requests too and never pushes.
+
+1. Without `image-context`, it passes and prints a notice that no image was
+   built.
+2. With `image-context`, it checks out the source and builds the image with the
+   `build-scan-image` action. Trivy scans it for vulnerabilities at or above
+   `image-severity-threshold`; `image-ignore-unfixed` works as in
+   `reusable-container.yml`. The JSON results are uploaded as artifact
+   `image-scan-results`.
+
+The job uses only the checkout, so it sees no build output. A Dockerfile that
+needs build output must be multi-stage and build it inside the image.
 
 ### image (reusable-container.yml)
 
@@ -328,12 +365,13 @@ environment is configured to require it.
 | `artifact-name` input | `ci` | `deploy` | 7 days |
 | `codeql-sarif` | `security` | `ghas-report` | 1 day |
 | `ghas-report` | `ghas-report` | People | 1 day |
-| `trivy-results` | `image` | People | 1 day |
+| `trivy-results` | `image` in `reusable-container.yml` | People | 1 day |
+| `image-scan-results` | `image` in the orchestrator | People | 1 day |
 
 On a public repository any signed-in user can download artifacts.
-`codeql-sarif`, `ghas-report`, and `trivy-results` list unfixed findings, so
-they are kept for 1 day only. This is an accepted risk; the Security tab
-remains the restricted view.
+`codeql-sarif`, `ghas-report`, `trivy-results`, and `image-scan-results` list
+unfixed findings, so they are kept for 1 day only. This is an accepted risk;
+the Security tab remains the restricted view.
 
 ## 7. Onboard an application
 
@@ -356,6 +394,11 @@ remains the restricted view.
    `startsWith(github.ref, 'refs/tags/')`. A package pushed for the first time
    is private; make it public in the package settings if users pull it.
 
+Check names change when a caller moves to this version: `Security` is now
+`Secret scan` and `CodeQL scan`, and `Image Build Step` is new. Update the
+caller's required checks in its branch ruleset, or merges wait for checks that
+no longer exist.
+
 ## 8. Limits to know
 
 - The YAML check in the pipeline is `yamllint`: syntax and style, not workflow
@@ -372,9 +415,9 @@ remains the restricted view.
 - The weekly schedule in the caller template runs every check but never
   deploys.
 - Direct pushes are blocked only by repository rulesets.
-- `codeql-sarif` and `ghas-report` are fixed artifact names. Calling the
-  orchestrator more than once in one run (matrix or monorepo) is expected to
-  collide.
+- `codeql-sarif`, `ghas-report`, and `image-scan-results` are fixed artifact
+  names. Calling the orchestrator more than once in one run (matrix or
+  monorepo) is expected to collide.
 - An approval that outlasts the 7-day retention leaves no package to deploy.
 - CodeQL on a private repository needs a GitHub code security license.
 - SBOM and artifact provenance are not implemented, for packages or images.
@@ -384,6 +427,9 @@ remains the restricted view.
   by `sha-<commit>` tag or digest for a fixed image.
 - Nothing self-tests `reusable-container.yml` or `reusable-release.yml` in
   `ci.yml`.
+- `reusable-container.yml` builds and scans again before it pushes, so the
+  pushed image is not the one the orchestrator's `image` job built.
+- The self-test image has no packages, so it does not test a Trivy finding.
 - OSV-Scanner only reads manifests and lockfiles it recognizes. A repository
   without one gets no dependency scan, only a notice.
 - On pull requests the OSV gate reports only, so a newly disclosed
@@ -410,3 +456,8 @@ remains the restricted view.
    loosened gate default. On
    pull requests, `ci.yml` also fails when `CHANGELOG.md` is unchanged.
 6. Merge by pull request, then move callers to the new reviewed SHA.
+
+To add a stack, keep one orchestrator call and add the language to
+`codeql-languages`. Add one `ci.yml` job that calls
+`./.github/workflows/reusable-ci.yml` with its own `artifact-name`. The
+`gate` job must need it; a test checks this.

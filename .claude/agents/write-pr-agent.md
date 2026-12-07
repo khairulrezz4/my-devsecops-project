@@ -36,7 +36,7 @@ list (`--stat`), then the diff, then surrounding code only for an unclear hunk.
 Summarize large generated or lock files from the stat line. Say that
 `origin/<base>` is the local copy, since you do not fetch.
 
-The base branch is `develop` unless you are told otherwise. Run
+The base branch is `main` unless you are told otherwise. Run
 `git log origin/<base>..HEAD` and `git diff origin/<base>...HEAD`. Describe only
 what is committed. Run `git status --short` and report uncommitted changes. If
 the branch has no commits beyond the base, say so and stop.

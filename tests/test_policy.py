@@ -1,7 +1,10 @@
 """Repository rules that used to live in agent prose, enforced as tests."""
 
 import ast
+import os
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -124,6 +127,8 @@ class GateDefaultTests(unittest.TestCase):
         ".github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml": {
             "codeql-severity-threshold": "7.0",
             "dependency-severity-threshold": "high",
+            "image-severity-threshold": "high",
+            "image-ignore-unfixed": False,
         },
         ".github/workflows/reusable-security.yml": {
             "codeql-severity-threshold": "7.0",
@@ -183,6 +188,13 @@ class TemplatePolicyTests(unittest.TestCase):
         cells = [cell.strip() for cell in row.strip("|").split("|")[1:]]
         self.assertEqual(dict(zip(columns, cells)), self.job["permissions"])
 
+    def test_main_is_the_only_pull_request_branch_and_every_push_runs(self):
+        for path in (TEMPLATE, ROOT / ".github/workflows/ci.yml"):
+            with self.subTest(path.name):
+                on = load(path)[True]
+                self.assertEqual(on["pull_request"]["branches"], ["main"])
+                self.assertEqual(on["push"]["branches"], ["**"])
+
 
 class GuidePolicyTests(unittest.TestCase):
     def test_documents_pass_check_docs(self):
@@ -196,6 +208,83 @@ class GuidePolicyTests(unittest.TestCase):
         ):
             with self.subTest(heading):
                 self.assertEqual(guide_inputs(heading), declared_inputs(workflow))
+
+
+class PipelineShapeTests(unittest.TestCase):
+    def test_no_job_name_names_a_language(self):
+        for path in WORKFLOWS:
+            for job_id, job in load(path)["jobs"].items():
+                with self.subTest(f"{path.name}:{job_id}"):
+                    self.assertIsNone(re.search("python|node", job["name"], re.IGNORECASE))
+
+    def test_security_jobs_are_split_with_least_privilege(self):
+        jobs = load(ROOT / ".github/workflows/reusable-security.yml")["jobs"]
+        self.assertEqual(set(jobs), {"secrets", "security", "ghas-report", "dependencies"})
+        codeql = "inputs['codeql-languages'] != 'none'"
+        expected = {
+            "secrets": ("Secret scan", {"contents": "read"}, None),
+            "security": ("CodeQL scan", {"actions": "read", "contents": "read", "security-events": "write"}, None),
+            "ghas-report": ("CodeQL report and gate", {"contents": "read"}, codeql),
+            "dependencies": ("Dependency scan", {"actions": "read", "contents": "read", "security-events": "write"}, None),
+        }
+        for job_id, (name, permissions, condition) in expected.items():
+            with self.subTest(job_id):
+                self.assertEqual(jobs[job_id]["name"], name)
+                self.assertEqual(jobs[job_id]["permissions"], permissions)
+                self.assertEqual(jobs[job_id].get("if"), condition)
+        self.assertEqual(jobs["ghas-report"]["needs"], "security")
+        # CodeQL is off only through this input: the job is never skipped, and both steps carry the condition.
+        scan_steps = {step["name"]: step for step in jobs["security"]["steps"]}
+        for name in ("Check out source", "Scan with CodeQL"):
+            self.assertEqual(scan_steps[name].get("if"), codeql)
+        self.assertEqual(scan_steps["Report that CodeQL is off"]["if"], "inputs['codeql-languages'] == 'none'")
+
+    def test_image_job_always_runs_and_cd_needs_it(self):
+        jobs = load(ORCHESTRATOR)["jobs"]
+        image = jobs["image"]
+        self.assertEqual(image["permissions"], {"contents": "read"})
+        self.assertNotIn("if", image)
+        results = [s["with"]["results-artifact"] for s in image["steps"] if "with" in s and "results-artifact" in s["with"]]
+        default = load(ROOT / ".github/actions/build-scan-image/action.yml")["inputs"]["results-artifact"]["default"]
+        self.assertEqual(len(results), 1)
+        self.assertNotEqual(results[0], default)
+        for name, job in jobs.items():
+            with self.subTest(name):
+                self.assertNotIn("packages", job.get("permissions", {}))
+        self.assertEqual(jobs["cd"]["needs"], ["initialization", "ci", "security", "image"])
+        condition = " ".join(jobs["cd"]["if"].split())
+        self.assertEqual(
+            condition,
+            "inputs['deploy-enabled'] && needs.initialization.outputs['deploy-allowed'] == 'true' && "
+            "github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && "
+            "github.event_name != 'schedule'",
+        )
+        for word in ("always()", "failure()", "cancelled()"):
+            self.assertNotIn(word, condition)
+
+
+class PipelineGateTests(unittest.TestCase):
+    def setUp(self):
+        self.jobs = load(ROOT / ".github/workflows/ci.yml")["jobs"]
+        self.gate = self.jobs["gate"]
+
+    def run_gate(self, results):
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash, "bash is required to test the gate script")
+        script = self.gate["steps"][0]["run"]
+        env = {**os.environ, "RESULTS": results}
+        return subprocess.run([bash, "-c", script], env=env, capture_output=True, text=True, check=False).returncode
+
+    def test_gate_needs_every_job_that_runs_on_every_event(self):
+        self.assertEqual(set(self.gate["needs"]), set(self.jobs) - {"gate", "changelog"})
+        self.assertEqual(self.gate["if"], "always()")
+        self.assertEqual(self.gate["permissions"], {})
+
+    def test_gate_script_passes_only_when_every_job_succeeded(self):
+        self.assertEqual(self.run_gate("success success"), 0)
+        for results in ("success failure", "success cancelled", "success skipped", ""):
+            with self.subTest(results):
+                self.assertNotEqual(self.run_gate(results), 0)
 
 
 class ScriptPolicyTests(unittest.TestCase):

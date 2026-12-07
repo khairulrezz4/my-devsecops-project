@@ -32,14 +32,12 @@ permissions:
   contents: read
 
 jobs:
-  security:
-    name: Security
+  secrets:
+    name: Secret scan
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      actions: read
       contents: read
-      security-events: write
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,6 +47,28 @@ jobs:
 
       - name: Scan repository for secrets
         uses: $/.github/actions/secret-scan
+
+  # Keep this ID: code scanning identifies an analysis by job ID, so a new ID could leave stale alerts in callers.
+  # No job-level if, so the job is never skipped.
+  security:
+    name: CodeQL scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Report that CodeQL is off
+        if: inputs['codeql-languages'] == 'none'
+        shell: bash
+        run: echo "::notice::codeql-languages is none; CodeQL did not run."
+
+      - name: Check out source
+        if: inputs['codeql-languages'] != 'none'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Scan with CodeQL
         if: inputs['codeql-languages'] != 'none'
