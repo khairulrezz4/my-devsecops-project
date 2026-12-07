@@ -39,6 +39,7 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `.github/actions/validate-release/action.yml` | Composite: Tag, asset name and digest checks | `reusable-release.yml` |
 | `.github/actions/publish-release/action.yml` | Composite: Zip and create the release | `reusable-release.yml` |
 | `.github/actions/cleanup-runs/action.yml` | Composite: Run the cleanup script with the job token | `reusable-cleanup.yml` |
+| `.github/actions/job-summary/action.yml` | Composite: List the result of every other job of the run, for the gate; information only | `ci.yml` job `gate` |
 | `scripts/validate_pipeline_references.py` | JSON syntax and pinned `uses:` check | Job `initialization` |
 | `scripts/validate_pipeline_config.py` | JSON schema check | Job `initialization` |
 | `scripts/resolve_deploy_target.py` | Picks the environment for a git ref from `deployment-targets.json` | `deploy-guard`, when `deploy-from-mapping` is true |
@@ -46,6 +47,7 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `scripts/codeql_gate.py` | Severity gate | Job `ghas-report` |
 | `scripts/dependency_gate.py` | Dependency severity gate from OSV-Scanner JSON | Job `dependencies` |
 | `scripts/cleanup_runs.py` | Selects and deletes old runs through `gh` | `cleanup-runs` |
+| `scripts/job_summary.py` | Lists the jobs of the current run attempt through `gh`, as a summary table and log lines | `job-summary` |
 | `scripts/check_caller.py` | Checks an application's calls to the central workflows at the pinned SHA | `tests/test_check_caller.py` |
 | `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py` |
 | `.github/pipeline/build-list.json` | Build intent (schema-checked only) | Job `initialization` |
@@ -56,6 +58,7 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `tests/test_check_caller.py` | Tests for the caller check | `ci.yml` job `scripts` |
 | `tests/test_deploy_guard.py` | Tests for the mapping resolver and the deploy guard's real shell steps | `ci.yml` job `scripts` |
 | `tests/test_cleanup_runs.py` | Tests for the run cleanup script, with `gh` replaced by a fake | `ci.yml` job `scripts` |
+| `tests/test_job_summary.py` | Tests for the job list of the gate, with `gh` replaced by a fake | `ci.yml` job `scripts` |
 | `tests/test_policy.py` | Workflow, template, script, and guide rules formerly kept as agent prose | `ci.yml` job `scripts` |
 | `tests/requirements.txt` | Hash-pinned PyYAML for the policy tests | `ci.yml` job `scripts` |
 | `POC/python/` | Sample application used by the self-test; its `Dockerfile` only tests the image job | `ci.yml` job `pipeline` |
@@ -271,6 +274,7 @@ Workflow-level default is `contents: read` everywhere.
 | `reusable-container.yml` caller job and `image` | `contents: read`, `packages: write` |
 | `reusable-release.yml` caller job and `release` | `actions: read`, `contents: write` |
 | `reusable-cleanup.yml` caller job and `cleanup` | `actions: write`, `contents: read`; the first lets the job delete runs, and also cancel and re-run them; the second lets it list branches and tags |
+| `ci.yml` job `gate` | `actions: read`, so it can list the jobs of its own run; it also allows reading other runs, logs, and artifacts of this repository, and writes nothing |
 
 The caller job must grant the full first row, even when deployment is disabled.
 The `security` job does not request `pull-requests`; only the orchestrator call
@@ -485,6 +489,25 @@ after earlier runs may already be gone.
    rest waits for the next run. Any `gh` error fails the job; an error at a
    deletion leaves the runs deleted before it gone.
 
+### gate (ci.yml)
+
+The job `gate` (`Pipeline Gate`) always runs, with two steps in this order:
+
+1. `Require every job to succeed` decides. It passes only when every job in
+   `needs` succeeded.
+2. `List job results` always runs, also after step 1 fails. It calls
+   `job-summary`, which lists every other job of the run attempt with its
+   result, link, duration, and failed step. Failed, cancelled, timed out,
+   unknown, and still running jobs are always visible; succeeded and skipped
+   jobs are in a collapsed section.
+
+The headline passed or failed comes only from the outcome of step 1, never
+from the list. If the list cannot be built (`gh` missing, an error, no answer
+within 60 seconds, an unexpected or incomplete response, a list without exactly
+one job named like the gate, or a summary file that cannot be written), the
+step prints a warning and ends successfully, so the decision of step 1 stands. A bug in the script, wrong wiring, or an action that
+cannot be loaded fails the job.
+
 ## 6. Artifacts
 
 | Name | Produced by | Consumed by | Retention |
@@ -616,6 +639,10 @@ no longer exist.
 - One run that GitHub refuses to delete fails the job every day until someone
   handles it.
 - `ci.yml` does not exercise `reusable-cleanup.yml`.
+- The job list of `Pipeline Gate` is information only. `Changelog updated` is
+  listed, but the gate does not require it, so its failure does not fail the
+  gate. The list reads the API, which can show a finished job as still running
+  for a few seconds.
 
 ## 9. Changing the pipeline
 
