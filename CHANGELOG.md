@@ -4,6 +4,20 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 07-12-2026 20:04 MYT - Add opt-in cleanup of old workflow runs
+
+- Added `reusable-cleanup.yml`, `cleanup-runs`, and `scripts/cleanup_runs.py`.
+  After a successful pipeline, it deletes completed runs of the same branch
+  that finished more than `older-than-minutes` ago (default 30). Deletion is
+  permanent and removes logs and artifacts, including earlier scan reports.
+- Cleanup is opt-in: the caller template does not call it. It skips tags,
+  protected branches, the default branch, and branches that start with `v`.
+  It keeps the current commit and the commits of completed newer runs of the
+  same workflow, branch, and repository.
+- `actions: write` is new, and only on the `cleanup` job. No secret, scan
+  threshold, or other permission changed. Human security review is required.
+- Added `tests/test_cleanup_runs.py`, a policy test, and guide sections 1 to 8.
+
 ## 07-12-2026 19:44 MYT - Choose the deployment environment from the git ref
 
 - Added the opt-in input `deploy-from-mapping` (default `false`). When `true`,

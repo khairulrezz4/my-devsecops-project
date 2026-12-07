@@ -141,6 +141,9 @@ class GateDefaultTests(unittest.TestCase):
             "severity-threshold": "high",
             "ignore-unfixed": False,
         },
+        ".github/workflows/reusable-cleanup.yml": {
+            "older-than-minutes": 30,
+        },
     }
 
     def test_gate_defaults_are_unchanged(self):
@@ -211,6 +214,7 @@ class GuidePolicyTests(unittest.TestCase):
             ("## 3. Input mapping", ORCHESTRATOR),
             ("### reusable-container.yml inputs", ROOT / ".github/workflows/reusable-container.yml"),
             ("### reusable-release.yml inputs", ROOT / ".github/workflows/reusable-release.yml"),
+            ("### reusable-cleanup.yml inputs", ROOT / ".github/workflows/reusable-cleanup.yml"),
         ):
             with self.subTest(heading):
                 self.assertEqual(guide_inputs(heading), declared_inputs(workflow))
@@ -284,6 +288,29 @@ class PipelineShapeTests(unittest.TestCase):
             checkout["with"]["fetch-depth"],
             "${{ inputs['deploy-from-mapping'] && startsWith(github.ref, 'refs/tags/') && '0' || '1' }}",
         )
+
+
+class RunCleanupPolicyTests(unittest.TestCase):
+    def test_cleanup_job_is_the_only_one_with_actions_write_and_is_tightly_guarded(self):
+        for path in WORKFLOWS + [TEMPLATE]:
+            document = load(path)
+            granted = [document.get("permissions", {})] + [job.get("permissions", {}) for job in document["jobs"].values()]
+            with self.subTest(path.name):
+                self.assertEqual(any(p.get("actions") == "write" for p in granted), path.name == "reusable-cleanup.yml")
+        job = load(ROOT / ".github/workflows/reusable-cleanup.yml")["jobs"]["cleanup"]
+        self.assertEqual(job["permissions"], {"actions": "write"})
+        self.assertEqual(
+            " ".join(job["if"].split()),
+            "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
+            "startsWith(github.ref, 'refs/heads/') && !github.ref_protected && "
+            "github.ref_name != github.event.repository.default_branch && !startsWith(github.ref_name, 'v')",
+        )
+        self.assertFalse(job["concurrency"]["cancel-in-progress"])
+        self.assertFalse(job["concurrency"]["group"].startswith("dso-"))
+        self.assertFalse(any("checkout" in str(step.get("uses", "")) for step in job["steps"]))
+
+    def test_caller_template_does_not_call_cleanup(self):
+        self.assertNotIn("reusable-cleanup", TEMPLATE.read_text(encoding="utf-8"))
 
 
 class PipelineGateTests(unittest.TestCase):
