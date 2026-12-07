@@ -129,6 +129,9 @@ class GateDefaultTests(unittest.TestCase):
             "dependency-severity-threshold": "high",
             "image-severity-threshold": "high",
             "image-ignore-unfixed": False,
+            "deploy-enabled": False,
+            "deploy-from-mapping": False,
+            "deploy-branches": "refs/heads/main",
         },
         ".github/workflows/reusable-security.yml": {
             "codeql-severity-threshold": "7.0",
@@ -195,6 +198,9 @@ class TemplatePolicyTests(unittest.TestCase):
                 self.assertEqual(on["pull_request"]["branches"], ["main"])
                 self.assertEqual(on["push"]["branches"], ["**"])
 
+    def test_template_runs_on_version_tags(self):
+        self.assertEqual(load(TEMPLATE)[True]["push"]["tags"], ["v*"])
+
 
 class GuidePolicyTests(unittest.TestCase):
     def test_documents_pass_check_docs(self):
@@ -256,11 +262,28 @@ class PipelineShapeTests(unittest.TestCase):
         self.assertEqual(
             condition,
             "inputs['deploy-enabled'] && needs.initialization.outputs['deploy-allowed'] == 'true' && "
+            "(inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment']) != '' && "
             "github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && "
             "github.event_name != 'schedule'",
         )
         for word in ("always()", "failure()", "cancelled()"):
             self.assertNotIn(word, condition)
+
+    def test_environment_comes_from_input_or_mapping_and_tags_fetch_history(self):
+        jobs = load(ORCHESTRATOR)["jobs"]
+        self.assertEqual(
+            jobs["cd"]["with"]["deploy-environment"],
+            "${{ inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment'] }}",
+        )
+        initialization = jobs["initialization"]
+        self.assertEqual(initialization["outputs"]["deploy-environment"], "${{ steps.guard.outputs.environment }}")
+        names = [step["name"] for step in initialization["steps"]]
+        self.assertLess(names.index("Set up Python for pipeline checks"), names.index("Check deploy guard"))
+        checkout = next(step for step in initialization["steps"] if step["name"] == "Check out source")
+        self.assertEqual(
+            checkout["with"]["fetch-depth"],
+            "${{ inputs['deploy-from-mapping'] && startsWith(github.ref, 'refs/tags/') && '0' || '1' }}",
+        )
 
 
 class PipelineGateTests(unittest.TestCase):

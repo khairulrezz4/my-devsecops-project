@@ -11,6 +11,11 @@
 # Before setting deploy-enabled: true, create the deploy-environment
 # GitHub environment with required reviewers and allowed branches. A
 # missing environment is created without protection.
+# To pick the environment from the git ref instead, set deploy-from-mapping:
+# true with an empty deploy-environment, and edit
+# .github/pipeline/deployment-targets.json. The default mapping deploys main
+# to staging and a v* tag on main to production. Create and protect both
+# environments first, and add a ruleset for v* tags.
 # From the central repository, run `python scripts/check_caller.py <app>`
 # until it passes.
 name: Application DevSecOps Pipeline
@@ -22,6 +27,8 @@ on:
   push:
     branches:
       - '**'
+    tags:
+      - 'v*'
   schedule:
     - cron: '0 3 * * 1'
   workflow_dispatch:

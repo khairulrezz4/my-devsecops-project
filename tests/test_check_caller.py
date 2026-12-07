@@ -4,6 +4,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -13,6 +16,8 @@ import check_caller
 HEAD = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
 TEMPLATE = (ROOT / ".github/templates/pipeline_dso.yaml").read_text(encoding="utf-8")
 CALLER = TEMPLATE.replace("REPLACE_WITH_RELEASE_SHA", HEAD)
+ORCHESTRATOR = yaml.safe_load((ROOT / ".github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml").read_text(encoding="utf-8"))
+BUILD = '{"version": 1, "artifacts": [{"name": "web-dist", "path": "dist"}]}'
 
 
 class CallerTests(unittest.TestCase):
@@ -56,6 +61,28 @@ class CallerTests(unittest.TestCase):
 
     def test_deploy_without_environment_fails(self):
         self.assertFails(self.check(CALLER.replace("deploy-enabled: false", "deploy-enabled: true")), "deploy-enabled needs")
+
+    def mapped(self, script="deploy.sh", environment="''"):
+        caller = CALLER.replace("deploy-enabled: false", "deploy-enabled: true\n      deploy-from-mapping: true")
+        return caller.replace("deploy-script: ''", f"deploy-script: '{script}'").replace("deploy-environment: ''", f"deploy-environment: {environment}")
+
+    def check_mapped(self, caller, orchestrator=ORCHESTRATOR):
+        with mock.patch.object(check_caller, "show", return_value=orchestrator):
+            return self.check(caller, extra={".github/pipeline/build-list.json": BUILD})
+
+    def test_deploy_from_mapping_passes_with_script_and_empty_environment(self):
+        self.assertEqual(self.check_mapped(self.mapped()), [])
+
+    def test_deploy_from_mapping_without_script_fails(self):
+        self.assertFails(self.check_mapped(self.mapped(script="")), "deploy-from-mapping needs deploy-script and an empty deploy-environment")
+
+    def test_deploy_from_mapping_with_environment_fails(self):
+        self.assertFails(self.check_mapped(self.mapped(environment="staging")), "deploy-from-mapping needs deploy-script and an empty deploy-environment")
+
+    def test_deploy_from_mapping_is_rejected_when_the_workflow_lacks_the_input(self):
+        older = yaml.safe_load(yaml.safe_dump(ORCHESTRATOR))
+        del older[True]["workflow_call"]["inputs"]["deploy-from-mapping"]
+        self.assertFails(self.check_mapped(self.mapped(), older), "'deploy-from-mapping' is not declared")
 
     def test_secrets_inherit_fails(self):
         caller = CALLER.replace("    with:\n      runtime: node", "    secrets: inherit\n    with:\n      runtime: node")
