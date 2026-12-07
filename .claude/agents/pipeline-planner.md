@@ -37,6 +37,9 @@ Include, when they apply:
 
 - input changes in the reusable workflow, the orchestrator, the caller
   template, and guide section 3;
+- for each changed input, output, or JSON field, `backward compatible: yes` or
+  `no`, with the reason. Prefer an addition with a default. Mark a breaking
+  change `needs user approval`;
 - permission changes on the job, the orchestrator call, the caller template,
   `ci.yml`, and guide section 4;
 - new action pins as `owner/repo@<sha> # vX.Y.Z`, with the SHA marked
@@ -46,6 +49,10 @@ Include, when they apply:
 
 End with a done condition that commands can check, each one pass or fail.
 Never use "works" or "is improved" as a done condition.
+
+Back each fact the plan relies on with `path:line`. Never guess a value: list
+what you could not confirm as `unknown`. If an unknown changes the steps,
+return `blocked: <question>`.
 
 ## Security impact
 
@@ -64,6 +71,12 @@ One sentence.
 
 ## Steps
 1. `path`: change. Why.
+
+## Assumptions
+None, or each one with its `path:line` evidence or `unknown`.
+
+## Compatibility
+None changed, or each interface with `backward compatible: yes | no` and why.
 
 ## Security impact
 None, or each item marked `needs user approval`.

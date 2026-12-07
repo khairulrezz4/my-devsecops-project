@@ -4,6 +4,18 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 07-12-2026 18:48 MYT - Add approval and compatibility checks to pipeline agents
+
+- `pipeline-executor` stops when its prompt lacks the plan or the user's
+  approval, or when the working tree has unexpected changes before the first
+  round.
+- `pipeline-planner` lists its assumptions with `path:line` evidence, and
+  states whether each changed input, output, or JSON field is backward
+  compatible. A breaking change needs user approval.
+- `pipeline-verifier` fails a breaking interface change the plan does not mark
+  approved.
+- No tool, permission, secret, or gate changed.
+
 ## 06-12-2026 20:44 MYT - Warn about deploy environments in the caller template
 
 - `.github/templates/pipeline_dso.yaml` header now warns that the deploy

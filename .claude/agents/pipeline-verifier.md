@@ -35,6 +35,9 @@ You check one applied change. You never edit, stage, commit, or push.
    `set +e`, lint-disable or `# nosec` comment, unpinned `uses:`, wider
    `permissions:`, new secret, or deleted or skipped test, unless the plan
    marks it approved.
+9. Compatibility: in `git diff`, no workflow or action input, output, or JSON
+   field is removed, renamed, retyped, newly required, or given a new default,
+   unless the plan marks that breaking change approved.
 
 ## Output
 
