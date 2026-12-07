@@ -4,6 +4,47 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 07-12-2026 20:28 MYT - Replace after-push run cleanup with a daily schedule
+
+- Replaced the after-push cleanup of `reusable-cleanup.yml` with one daily job
+  at 02:00 MYT, plus a manual start; the earlier 20:04 version was never
+  merged.
+- It deletes old completed `push`, `pull_request`, and `workflow_dispatch` runs
+  of one workflow on all feature branches, at most 200 per call. It keeps the
+  default, protected, tag, and reserved names (`main`, `master`, `develop`,
+  `release`, `release/*`, `v*`; letter case is ignored), forks, and the latest
+  commit of every branch.
+- Added the caller template `.github/templates/cleanup_dso.yaml` and the inputs
+  `workflow-file` and `dry-run`; a manual start only lists the runs unless the
+  checkbox is turned off.
+- The cleanup job and its caller job now need `actions: write` and
+  `contents: read`; human security review is required before merge or
+  deployment.
+- Rewrote the cleanup tests, extended the policy and caller tests to cover the
+  new template, and updated sections 1 to 5, 7, and 8 of the guide.
+
+## 07-12-2026 20:17 MYT - Describe each composite action in a CONTEXT.md
+
+- Added a short `CONTEXT.md` to every folder under `.github/actions/`: what the
+  action is for, which workflows use it, what it needs, and what it produces.
+- `tests/test_policy.py` fails when a `CONTEXT.md` is missing or its "Used by"
+  list differs from the workflows.
+- Documentation only. No workflow, action, or permission changed.
+
+## 07-12-2026 20:04 MYT - Add opt-in cleanup of old workflow runs
+
+- Added `reusable-cleanup.yml`, `cleanup-runs`, and `scripts/cleanup_runs.py`.
+  After a successful pipeline, it deletes completed runs of the same branch
+  that finished more than `older-than-minutes` ago (default 30). Deletion is
+  permanent and removes logs and artifacts, including earlier scan reports.
+- Cleanup is opt-in: the caller template does not call it. It skips tags,
+  protected branches, the default branch, and branches that start with `v`.
+  It keeps the current commit and the commits of completed newer runs of the
+  same workflow, branch, and repository.
+- `actions: write` is new, and only on the `cleanup` job. No secret, scan
+  threshold, or other permission changed. Human security review is required.
+- Added `tests/test_cleanup_runs.py`, a policy test, and guide sections 1 to 8.
+
 ## 07-12-2026 19:44 MYT - Choose the deployment environment from the git ref
 
 - Added the opt-in input `deploy-from-mapping` (default `false`). When `true`,

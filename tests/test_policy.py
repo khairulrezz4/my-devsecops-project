@@ -20,6 +20,8 @@ from validate_pipeline_references import USES_PATTERN, check_local, check_target
 WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
 ACTIONS = sorted((ROOT / ".github/actions").glob("*/action.yml"))
 TEMPLATE = ROOT / ".github/templates/pipeline_dso.yaml"
+CLEANUP_TEMPLATE = ROOT / ".github/templates/cleanup_dso.yaml"
+TEMPLATES = sorted((ROOT / ".github/templates").glob("*.yaml"))
 ORCHESTRATOR = ROOT / ".github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml"
 GUIDE = ROOT / check_docs.GUIDE
 FORBIDDEN_SHELL = re.compile(r"\|\|\s*true\b|\beval\s|\|\s*(?:ba)?sh\b(?!a)")
@@ -61,25 +63,25 @@ def declared_inputs(path):
 
 class WorkflowPolicyTests(unittest.TestCase):
     def test_every_workflow_sets_read_only_default_permissions(self):
-        for path in WORKFLOWS + [TEMPLATE]:
+        for path in WORKFLOWS + TEMPLATES:
             with self.subTest(path.name):
                 self.assertEqual(load(path).get("permissions"), {"contents": "read"})
                 self.assertNotIn("write-all", path.read_text(encoding="utf-8"))
 
     def test_no_pull_request_target_trigger(self):
-        for path in WORKFLOWS + [TEMPLATE]:
+        for path in WORKFLOWS + TEMPLATES:
             with self.subTest(path.name):
                 self.assertNotIn("pull_request_target", triggers(load(path)))
 
     def test_triggered_workflows_set_concurrency(self):
-        for path in WORKFLOWS + [TEMPLATE]:
+        for path in WORKFLOWS + TEMPLATES:
             document = load(path)
             if triggers(document) != {"workflow_call"}:
                 with self.subTest(path.name):
                     self.assertIn("concurrency", document)
 
     def test_jobs_have_name_and_timeout(self):
-        for path in WORKFLOWS + [TEMPLATE]:
+        for path in WORKFLOWS + TEMPLATES:
             for name, job in load(path)["jobs"].items():
                 with self.subTest(f"{path.name}:{name}"):
                     self.assertIn("name", job)
@@ -87,7 +89,7 @@ class WorkflowPolicyTests(unittest.TestCase):
                         self.assertIn("timeout-minutes", job)
 
     def test_run_blocks_are_strict_and_take_values_from_env(self):
-        for path in WORKFLOWS + ACTIONS + [TEMPLATE]:
+        for path in WORKFLOWS + ACTIONS + TEMPLATES:
             for owner, owner_steps in steps(load(path)):
                 for step in owner_steps:
                     script = step.get("run")
@@ -100,7 +102,7 @@ class WorkflowPolicyTests(unittest.TestCase):
                             self.assertIn("set -euo pipefail", script)
 
     def test_remote_references_are_pinned(self):
-        for path in WORKFLOWS + ACTIONS + [TEMPLATE]:
+        for path in WORKFLOWS + ACTIONS + TEMPLATES:
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 match = USES_PATTERN.match(line)
                 if not match:
@@ -109,7 +111,7 @@ class WorkflowPolicyTests(unittest.TestCase):
                 with self.subTest(f"{path.relative_to(ROOT)}:{number}"):
                     if target.startswith(("./", "$/")):
                         self.assertIsNone(check_local(str(ROOT / target.removeprefix("$/"))))
-                    elif path != TEMPLATE:
+                    elif path not in TEMPLATES:
                         self.assertIsNone(check_target(target))
 
     def test_steps_call_local_actions_by_root_path(self):
@@ -140,6 +142,11 @@ class GateDefaultTests(unittest.TestCase):
         ".github/workflows/reusable-container.yml": {
             "severity-threshold": "high",
             "ignore-unfixed": False,
+        },
+        ".github/workflows/reusable-cleanup.yml": {
+            "older-than-minutes": 30,
+            "workflow-file": "pipeline_dso.yaml",
+            "dry-run": "true",
         },
     }
 
@@ -177,6 +184,12 @@ class TemplatePolicyTests(unittest.TestCase):
         self.assertTrue(self.job["uses"].endswith("@REPLACE_WITH_RELEASE_SHA"))
         self.assertIs(self.job["with"]["deploy-enabled"], False)
         self.assertNotIn("steps", self.job)
+        # Templates are exempt from the pin check, so every template job must stay a placeholder call.
+        for path in TEMPLATES:
+            for name, job in load(path)["jobs"].items():
+                with self.subTest(f"{path.name}:{name}"):
+                    self.assertTrue(job["uses"].endswith("@REPLACE_WITH_RELEASE_SHA"))
+                    self.assertNotIn("steps", job)
 
     def test_template_passes_only_declared_and_all_required_inputs(self):
         passed = set(self.job["with"])
@@ -202,6 +215,23 @@ class TemplatePolicyTests(unittest.TestCase):
         self.assertEqual(load(TEMPLATE)[True]["push"]["tags"], ["v*"])
 
 
+class ActionContextTests(unittest.TestCase):
+    def test_every_action_has_a_context_file_that_lists_its_workflows(self):
+        for action in ACTIONS:
+            name = action.parent.name
+            with self.subTest(name):
+                text = (action.parent / "CONTEXT.md").read_text(encoding="utf-8")
+                self.assertTrue(text.startswith(f"# {name}\n"))
+                listed = text.partition("- **Used by:**")[2].partition("\n- **")[0]
+                target = f"$/.github/actions/{name}"
+                users = {
+                    path.name
+                    for path in WORKFLOWS
+                    if any(step.get("uses") == target for _, items in steps(load(path)) for step in items)
+                }
+                self.assertEqual(set(re.findall(r"`([^`]+)`", listed)), users)
+
+
 class GuidePolicyTests(unittest.TestCase):
     def test_documents_pass_check_docs(self):
         self.assertEqual(check_docs.main(ROOT), 0)
@@ -211,6 +241,7 @@ class GuidePolicyTests(unittest.TestCase):
             ("## 3. Input mapping", ORCHESTRATOR),
             ("### reusable-container.yml inputs", ROOT / ".github/workflows/reusable-container.yml"),
             ("### reusable-release.yml inputs", ROOT / ".github/workflows/reusable-release.yml"),
+            ("### reusable-cleanup.yml inputs", ROOT / ".github/workflows/reusable-cleanup.yml"),
         ):
             with self.subTest(heading):
                 self.assertEqual(guide_inputs(heading), declared_inputs(workflow))
@@ -283,6 +314,52 @@ class PipelineShapeTests(unittest.TestCase):
         self.assertEqual(
             checkout["with"]["fetch-depth"],
             "${{ inputs['deploy-from-mapping'] && startsWith(github.ref, 'refs/tags/') && '0' || '1' }}",
+        )
+
+
+class RunCleanupPolicyTests(unittest.TestCase):
+    CLEANUP_PERMISSIONS = {"actions": "write", "contents": "read"}
+
+    def test_cleanup_job_is_the_only_one_with_actions_write_and_is_tightly_guarded(self):
+        for path in WORKFLOWS + TEMPLATES:
+            document = load(path)
+            granted = [document.get("permissions", {})] + [job.get("permissions", {}) for job in document["jobs"].values()]
+            with self.subTest(path.name):
+                self.assertEqual(
+                    any(p.get("actions") == "write" for p in granted),
+                    path.name in ("reusable-cleanup.yml", "cleanup_dso.yaml"),
+                )
+        document = load(ROOT / ".github/workflows/reusable-cleanup.yml")
+        job = document["jobs"]["cleanup"]
+        self.assertEqual(job["permissions"], self.CLEANUP_PERMISSIONS)
+        self.assertEqual(
+            " ".join(job["if"].split()),
+            "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && "
+            "github.ref == format('refs/heads/{0}', github.event.repository.default_branch))",
+        )
+        self.assertEqual(document[True]["workflow_call"]["inputs"]["dry-run"]["type"], "string")
+        self.assertEqual(job["steps"][-1]["with"]["dry-run"], "${{ inputs['dry-run'] }}")
+        self.assertFalse(job["concurrency"]["cancel-in-progress"])
+        self.assertFalse(job["concurrency"]["group"].startswith("dso-"))
+        self.assertFalse(any("checkout" in str(step.get("uses", "")) for step in job["steps"]))
+
+    def test_pipeline_template_does_not_call_cleanup(self):
+        self.assertNotIn("reusable-cleanup", TEMPLATE.read_text(encoding="utf-8"))
+
+    def test_cleanup_template_is_a_daily_schedule_with_manual_dry_run(self):
+        document = load(CLEANUP_TEMPLATE)
+        self.assertEqual(triggers(document), {"schedule", "workflow_dispatch"})
+        self.assertEqual(document[True]["schedule"], [{"cron": "0 18 * * *"}])
+        manual = document[True]["workflow_dispatch"]["inputs"]["dry-run"]
+        self.assertEqual((manual["type"], manual["default"]), ("boolean", True))
+        job = document["jobs"]["cleanup"]
+        reusable = load(ROOT / ".github/workflows/reusable-cleanup.yml")
+        self.assertEqual(job["permissions"], reusable["jobs"]["cleanup"]["permissions"])
+        self.assertLessEqual(set(job["with"]), set(reusable[True]["workflow_call"]["inputs"]))
+        self.assertEqual(job["with"]["workflow-file"], TEMPLATE.name)
+        self.assertEqual(
+            job["with"]["dry-run"],
+            "${{ github.event_name == 'schedule' && 'false' || format('{0}', inputs['dry-run']) }}",
         )
 
 

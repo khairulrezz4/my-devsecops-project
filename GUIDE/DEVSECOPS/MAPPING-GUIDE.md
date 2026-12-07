@@ -6,15 +6,20 @@ the actual behavior: fix whichever is wrong in the same change.
 
 ## 1. File map
 
+Each folder under `.github/actions/` also has a `CONTEXT.md` that says what the
+action is for, which workflows use it, what it needs, and what it produces.
+
 | File | Role | Called by |
 | --- | --- | --- |
 | `.github/templates/pipeline_dso.yaml` | Caller template, copied into an application repository | Application events |
+| `.github/templates/cleanup_dso.yaml` | Optional caller template for the daily run cleanup, copied into an application repository | Schedule, manual start |
 | `.github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml` | Orchestrator (`workflow_call`) | Caller template, `ci.yml` |
 | `.github/workflows/reusable-ci.yml` | Build, test, package | Orchestrator job `ci` |
 | `.github/workflows/reusable-security.yml` | Secret scan, CodeQL, dependency scan, severity gates | Orchestrator job `security` |
 | `.github/workflows/reusable-cd.yml` | Verify package and deploy | Orchestrator job `cd` |
 | `.github/workflows/reusable-container.yml` | Build, scan, and push a container image to GHCR | Application caller job, optional |
 | `.github/workflows/reusable-release.yml` | Verify package and publish it as a GitHub release asset | Application caller job, optional |
+| `.github/workflows/reusable-cleanup.yml` | Permanently delete old completed runs of all feature branches | `cleanup_dso.yaml`, optional |
 | `.github/workflows/ci.yml` | Self-test of this repository; job `gate` (`Pipeline Gate`) is the one check to require for merging; pull requests also need a `CHANGELOG.md` entry | Push, pull request, manual |
 | `.github/actions/validate-pipeline/action.yml` | Composite: Configuration, YAML lint, JSON and pinned reference checks | Job `initialization` |
 | `.github/actions/validate-pipeline/yamllint.yml` | Central yamllint rules | `validate-pipeline` |
@@ -33,12 +38,14 @@ the actual behavior: fix whichever is wrong in the same change.
 | `.github/actions/push-image/action.yml` | Composite: GHCR push | `reusable-container.yml` |
 | `.github/actions/validate-release/action.yml` | Composite: Tag, asset name and digest checks | `reusable-release.yml` |
 | `.github/actions/publish-release/action.yml` | Composite: Zip and create the release | `reusable-release.yml` |
+| `.github/actions/cleanup-runs/action.yml` | Composite: Run the cleanup script with the job token | `reusable-cleanup.yml` |
 | `scripts/validate_pipeline_references.py` | JSON syntax and pinned `uses:` check | Job `initialization` |
 | `scripts/validate_pipeline_config.py` | JSON schema check | Job `initialization` |
 | `scripts/resolve_deploy_target.py` | Picks the environment for a git ref from `deployment-targets.json` | `deploy-guard`, when `deploy-from-mapping` is true |
 | `scripts/codeql_report.py` | HTML and PDF report from SARIF | Job `ghas-report` |
 | `scripts/codeql_gate.py` | Severity gate | Job `ghas-report` |
 | `scripts/dependency_gate.py` | Dependency severity gate from OSV-Scanner JSON | Job `dependencies` |
+| `scripts/cleanup_runs.py` | Selects and deletes old runs through `gh` | `cleanup-runs` |
 | `scripts/check_caller.py` | Checks an application's calls to the central workflows at the pinned SHA | `tests/test_check_caller.py` |
 | `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py` |
 | `.github/pipeline/build-list.json` | Build intent (schema-checked only) | Job `initialization` |
@@ -48,6 +55,7 @@ the actual behavior: fix whichever is wrong in the same change.
 | `tests/test_check_docs.py` | Tests for the document check, including this repository's documents | `ci.yml` job `scripts` |
 | `tests/test_check_caller.py` | Tests for the caller check | `ci.yml` job `scripts` |
 | `tests/test_deploy_guard.py` | Tests for the mapping resolver and the deploy guard's real shell steps | `ci.yml` job `scripts` |
+| `tests/test_cleanup_runs.py` | Tests for the run cleanup script, with `gh` replaced by a fake | `ci.yml` job `scripts` |
 | `tests/test_policy.py` | Workflow, template, script, and guide rules formerly kept as agent prose | `ci.yml` job `scripts` |
 | `tests/requirements.txt` | Hash-pinned PyYAML for the policy tests | `ci.yml` job `scripts` |
 | `POC/python/` | Sample application used by the self-test; its `Dockerfile` only tests the image job | `ci.yml` job `pipeline` |
@@ -125,6 +133,7 @@ layer.
 flowchart TD
     subgraph APP["Application repository"]
         CALLER["pipeline_dso.yaml<br/>job: devsecops"]
+        CLEANCALL["cleanup_dso.yaml<br/>job: cleanup"]
     end
     subgraph SELF["This repository self-test"]
         SELFTEST["ci.yml<br/>job: pipeline"]
@@ -144,6 +153,7 @@ flowchart TD
     SELFTEST --> GATE
     CALLER -->|"optional job, needs: devsecops"| CONT["reusable-container.yml"]
     CALLER -->|"optional job, needs: devsecops"| REL["reusable-release.yml"]
+    CLEANCALL -->|"daily or manual"| CLEAN["reusable-cleanup.yml"]
 ```
 
 Arrows are `needs:`. `cd` also needs the `deploy-allowed` output of
@@ -166,6 +176,11 @@ application caller jobs that need the `devsecops` job, so they run only after
 every check passes. They sit outside the orchestrator so that only callers who
 publish grant `packages: write` or `contents: write`. The orchestrator's `image`
 job builds and scans an image but never pushes it.
+
+`reusable-cleanup.yml` is called by its own optional workflow,
+`cleanup_dso.yaml`, on a daily schedule or a manual start. It runs separately
+from the pipeline, whether or not the pipeline passed. It is the only workflow
+with `actions: write`, and the pipeline caller template does not call it.
 
 ## 3. Input mapping
 
@@ -227,6 +242,14 @@ environment chosen by the mapping.
 | `artifact-sha256` | string | yes | | Orchestrator output `artifact-sha256` |
 | `asset-name` | string | yes | | Plain file name ending in `.zip` |
 
+### reusable-cleanup.yml inputs
+
+| Input | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `older-than-minutes` | number | no | `30` | Delete runs that last finished more than this many minutes ago; a whole number from 1 to 43200 |
+| `workflow-file` | string | no | `pipeline_dso.yaml` | File name, inside `.github/workflows`, of the workflow whose runs are cleaned |
+| `dry-run` | string | no | `'true'` | Only the exact text `false` deletes; `true` lists the runs; any other text fails |
+
 ## 4. Permissions
 
 Workflow-level default is `contents: read` everywhere.
@@ -247,6 +270,7 @@ Workflow-level default is `contents: read` everywhere.
 | --- | --- |
 | `reusable-container.yml` caller job and `image` | `contents: read`, `packages: write` |
 | `reusable-release.yml` caller job and `release` | `actions: read`, `contents: write` |
+| `reusable-cleanup.yml` caller job and `cleanup` | `actions: write`, `contents: read`; the first lets the job delete runs, and also cancel and re-run them; the second lets it list branches and tags |
 
 The caller job must grant the full first row, even when deployment is disabled.
 The `security` job does not request `pull-requests`; only the orchestrator call
@@ -406,6 +430,61 @@ needs build output must be multi-stage and build it inside the image.
 3. Creates a release for the tag with generated notes and attaches the zip and
    its `.sha256` file. It fails if the release already exists.
 
+### cleanup (reusable-cleanup.yml)
+
+Anything unclear is kept. Malformed data in the listing phase stops the job
+before the first deletion. Each run is read again just before its own deletion,
+and an error, a malformed response, or a refused deletion there stops the job
+after earlier runs may already be gone.
+
+1. Who can start it: the job runs only for `schedule`, or for
+   `workflow_dispatch` on the default branch. GitHub runs schedules only from
+   the default branch's file. A push, pull request, or manual start on a
+   feature branch is skipped. This prevents mistakes, not attacks: someone
+   with write access can already push a separate workflow that asks for
+   `actions: write`.
+2. Dry run: the `dry-run` input is a string. Only the exact text `false`
+   deletes. `true` only lists the runs, and any other text, such as `False`,
+   `no`, or `0`, stops the job before any `gh` call. In `cleanup_dso.yaml` a
+   schedule passes `false`, and a manual start passes its checkbox, which is
+   on by default. A caller that does not pass `dry-run` only lists.
+3. Reading order: the repository and the workflow named by `workflow-file`
+   (its path must be `.github/workflows/<file>`), then the runs of that
+   workflow, then the branch list twice and the tag list twice, then each
+   branch that has a candidate run. Runs are read before branches, so a branch
+   created after the run list cannot look deleted. Reading branches and tags
+   twice finds one that was deleted while the list was being read.
+4. A run is deleted only when every row is true:
+
+   | Check | Deleted only if |
+   | --- | --- |
+   | Workflow | It belongs to the workflow named by `workflow-file` |
+   | State | `status` is `completed` and `updated_at` is more than `older-than-minutes` ago; exactly that age is kept |
+   | Event | `push`, `pull_request`, or `workflow_dispatch`; other events, such as `release` and `merge_group`, are kept |
+   | Repository | `head_repository.full_name` is this repository; a fork or a null repository is kept |
+   | Name | `head_branch` is not null, the default branch, a protected branch, an existing tag, or a reserved name |
+   | Commit | `head_sha` is not the latest commit of any existing branch |
+
+5. Reserved names are always kept, whatever the letter case: `main`, `master`,
+   `develop`, `release`, `release/*`, and `v*`. They cover the runs of deleted
+   tags and deleted long-lived branches, which look like runs of deleted
+   feature branches. Protection is
+   read from the branch list and again from the single-branch endpoint, which
+   also reports ruleset protection.
+6. The finish time is `updated_at` in UTC, because the run API has no
+   completion time. A later update only makes a run look newer, so it is kept
+   longer.
+7. The job stops before the first deletion on any `gh` error in the listing
+   phase, a wrong page shape, a malformed run, branch, or tag, a run of
+   another workflow, fewer unique runs than the first page's `total_count`, an
+   empty branch list, a branch list without the default branch, or a workflow
+   with another path.
+8. Just before each deletion the run is read again. It is skipped when it is
+   no longer completed or its `updated_at` changed.
+9. At most 200 runs are deleted per call, oldest first, one second apart. The
+   rest waits for the next run. Any `gh` error fails the job; an error at a
+   deletion leaves the runs deleted before it gone.
+
 ## 6. Artifacts
 
 | Name | Produced by | Consumed by | Retention |
@@ -448,6 +527,13 @@ the Security tab remains the restricted view.
    `startsWith(github.ref, 'refs/tags/')`. A package pushed for the first time
    is private; make it public in the package settings if users pull it. The
    caller template already triggers on `v*` tags.
+   To delete old runs of feature branches, copy
+   `.github/templates/cleanup_dso.yaml` to the application's
+   `.github/workflows/`, replace `REPLACE_WITH_RELEASE_SHA` with the same
+   SHA, and set `workflow-file` to the pipeline's file name. Run
+   `python scripts/check_caller.py <app>` until it passes, then merge. Before
+   the first 02:00 MYT, start the workflow by hand with `dry-run` on and read
+   the list. Read section 8 first: deletion is permanent.
 
 Check names change when a caller moves to this version: `Security` is now
 `Secret scan` and `CodeQL scan`, and `Image Build Step` is new. Update the
@@ -504,12 +590,39 @@ no longer exist.
   pipeline.
 - `dependency-review-action` needs the dependency graph, which is on by default
   for public repositories.
+- Run cleanup deletion is permanent. It removes the logs and artifacts of a
+  run, including the scan reports of earlier commits. A failed scan's evidence
+  can be gone the next day without a later passing run. Code scanning alerts
+  are stored separately; the secret scan and Trivy output exist only in the
+  runs.
+- Do not use cleanup where an unprotected branch deploys.
+- `actions: write` also allows cancelling and re-running runs. It exists only
+  on the cleanup job and its caller job.
+- Cleanup cannot tell the runs of a deleted tag that does not start with `v`
+  from the runs of a deleted branch, so it deletes them. The caller template
+  starts tag runs only for `v*`.
+- A formerly protected branch that is deleted and is not a reserved name is
+  treated as a deleted feature branch.
+- A branch with a reserved name or the name of an existing tag is never
+  cleaned, and fork runs are never cleaned.
+- A branch created at, or moved back to, an old commit while the job runs can
+  lose that commit's old runs. The push starts a new run.
+- One call deletes at most 200 runs, and all calls in a repository share the
+  `GITHUB_TOKEN` limit of about 1,000 requests per hour. A large backlog
+  clears over several days.
+- Runs of a renamed workflow file may belong to another workflow and stay.
+- Schedules can start late, and GitHub disables them in a public repository
+  with no activity for 60 days.
+- One run that GitHub refuses to delete fails the job every day until someone
+  handles it.
+- `ci.yml` does not exercise `reusable-cleanup.yml`.
 
 ## 9. Changing the pipeline
 
 1. Reuse or extend a reusable workflow or composite action. Do not copy jobs or
-   steps. Put new step logic in `.github/actions/<name>/action.yml`, add it to
-   section 1, and pass values as inputs, not as `${{ }}` inside `run`.
+   steps. Put new step logic in `.github/actions/<name>/action.yml` with a
+   `CONTEXT.md` next to it, add it to section 1, and pass values as inputs, not
+   as `${{ }}` inside `run`.
 2. When adding an input, declare it in the reusable workflow **and** the
    orchestrator, pass it through, and update section 3.
 3. When a job needs a new permission, grant it on the job, the orchestrator
