@@ -6,6 +6,9 @@ the actual behavior: fix whichever is wrong in the same change.
 
 ## 1. File map
 
+Each folder under `.github/actions/` also has a `CONTEXT.md` that says what the
+action is for, which workflows use it, what it needs, and what it produces.
+
 | File | Role | Called by |
 | --- | --- | --- |
 | `.github/templates/pipeline_dso.yaml` | Caller template, copied into an application repository | Application events |
@@ -567,8 +570,9 @@ no longer exist.
 ## 9. Changing the pipeline
 
 1. Reuse or extend a reusable workflow or composite action. Do not copy jobs or
-   steps. Put new step logic in `.github/actions/<name>/action.yml`, add it to
-   section 1, and pass values as inputs, not as `${{ }}` inside `run`.
+   steps. Put new step logic in `.github/actions/<name>/action.yml` with a
+   `CONTEXT.md` next to it, add it to section 1, and pass values as inputs, not
+   as `${{ }}` inside `run`.
 2. When adding an input, declare it in the reusable workflow **and** the
    orchestrator, pass it through, and update section 3.
 3. When a job needs a new permission, grant it on the job, the orchestrator

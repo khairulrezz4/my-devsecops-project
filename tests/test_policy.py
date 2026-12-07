@@ -205,6 +205,23 @@ class TemplatePolicyTests(unittest.TestCase):
         self.assertEqual(load(TEMPLATE)[True]["push"]["tags"], ["v*"])
 
 
+class ActionContextTests(unittest.TestCase):
+    def test_every_action_has_a_context_file_that_lists_its_workflows(self):
+        for action in ACTIONS:
+            name = action.parent.name
+            with self.subTest(name):
+                text = (action.parent / "CONTEXT.md").read_text(encoding="utf-8")
+                self.assertTrue(text.startswith(f"# {name}\n"))
+                listed = text.partition("- **Used by:**")[2].partition("\n- **")[0]
+                target = f"$/.github/actions/{name}"
+                users = {
+                    path.name
+                    for path in WORKFLOWS
+                    if any(step.get("uses") == target for _, items in steps(load(path)) for step in items)
+                }
+                self.assertEqual(set(re.findall(r"`([^`]+)`", listed)), users)
+
+
 class GuidePolicyTests(unittest.TestCase):
     def test_documents_pass_check_docs(self):
         self.assertEqual(check_docs.main(ROOT), 0)

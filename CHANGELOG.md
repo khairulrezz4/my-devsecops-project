@@ -4,6 +4,14 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 07-12-2026 20:17 MYT - Describe each composite action in a CONTEXT.md
+
+- Added a short `CONTEXT.md` to every folder under `.github/actions/`: what the
+  action is for, which workflows use it, what it needs, and what it produces.
+- `tests/test_policy.py` fails when a `CONTEXT.md` is missing or its "Used by"
+  list differs from the workflows.
+- Documentation only. No workflow, action, or permission changed.
+
 ## 07-12-2026 20:04 MYT - Add opt-in cleanup of old workflow runs
 
 - Added `reusable-cleanup.yml`, `cleanup-runs`, and `scripts/cleanup_runs.py`.
