@@ -4,6 +4,71 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 07-12-2026 18:54 MYT - Add guardrails for Claude Code
+
+- Added `guardrails.md`: rules for secrets, git and remote state, external
+  content, and claims, each with an ID and the control that enforces it.
+- It covers only what `.github/copilot-instructions.md` and the tests do not.
+  Most rules are marked `prompt`, which means nothing checks them.
+- `CLAUDE.md` imports it, so it loads in every Claude Code session.
+- No tool, permission, secret, or gate changed.
+
+## 07-12-2026 18:48 MYT - Add approval and compatibility checks to pipeline agents
+
+- `pipeline-executor` stops when its prompt lacks the plan or the user's
+  approval, or when the working tree has unexpected changes before the first
+  round.
+- `pipeline-planner` lists its assumptions with `path:line` evidence, and
+  states whether each changed input, output, or JSON field is backward
+  compatible. A breaking change needs user approval.
+- `pipeline-verifier` fails a breaking interface change the plan does not mark
+  approved.
+- No tool, permission, secret, or gate changed.
+
+## 06-12-2026 20:44 MYT - Warn about deploy environments in the caller template
+
+- `.github/templates/pipeline_dso.yaml` header now warns that the deploy
+  GitHub environment must exist with required reviewers and allowed branches
+  before `deploy-enabled: true`, because a missing one is created without
+  protection.
+- The header points to `python scripts/check_caller.py <app>`, run from this
+  repository, as the onboarding check.
+- Comments only. No input, trigger, permission, secret, or gate changed.
+
+## 05-12-2026 22:17 MYT - Add planner, executor, and verifier pipeline agents
+
+- Added `.claude/agents/pipeline-planner.md` (Opus 5.5, medium effort,
+  read-only): plans a pipeline change and lists its security impact.
+- Added `pipeline-executor` (Sonnet 5.5, high effort): applies an approved plan
+  and runs the tests; it never commits, pushes, or widens access.
+- Added `pipeline-verifier` (Haiku 5.5): checks scope, tests, docs, YAML lint,
+  pins, and weakened gates; a check that cannot run is blocked.
+- `CLAUDE.md` runs them as a loop: the user approves the plan, failures go
+  back to the executor for at most 3 rounds, and `blocked`, `repeat`, or a
+  third failure escalates to the user. No permission, secret, or gate changed.
+
+## 05-12-2026 22:10 MYT - Document local checks that differ from CI
+
+- `.github/copilot-instructions.md` adds the hash-pinned test install, notes
+  that the tests do not lint YAML while CI runs `yamllint --strict`, and that
+  `actionlint` rejects `$/`; the changelog time needs GNU `date`.
+- `tests/test_policy.py` fails when a workflow or action step calls a local
+  action by `./`, which resolves in the caller's checkout; steps use `$/`.
+- Mapping guide section 8: the pipeline YAML check is `yamllint`, not a
+  syntax parse.
+- No permission, secret, or gate default changed.
+
+## 05-12-2026 10:07 MYT - Fail fast on pipeline errors during initialization
+
+- `initialization` now validates CI inputs and the deploy script before build,
+  scans, or deployment start; the later checks remain.
+- Replaced the Ruby YAML parse with hash-pinned `yamllint --strict`; inline
+  directives are rejected. No permission or secret changed.
+- Breaking: caller YAML under `.github/` must pass these rules, including `---`.
+- The offline configuration check now runs before the networked reference check.
+- Added `---` to every YAML file under `.github/`. `actionlint` is deferred: it
+  rejects `$/` references.
+
 ## 05-12-2026 09:53 MYT - Add application caller check
 
 - Added `scripts/check_caller.py <app>`: checks an application's calls to the

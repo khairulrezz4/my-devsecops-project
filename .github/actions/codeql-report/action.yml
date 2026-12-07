@@ -1,3 +1,4 @@
+---
 name: CodeQL report and gate
 description: Build the report from artifact codeql-sarif and enforce the gate
 

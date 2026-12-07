@@ -1,3 +1,4 @@
+---
 name: Validate release
 description: Allow only tag pushes with a valid asset name and digest
 

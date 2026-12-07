@@ -16,16 +16,18 @@ the actual behavior: fix whichever is wrong in the same change.
 | `.github/workflows/reusable-container.yml` | Build, scan, and push a container image to GHCR | Application caller job, optional |
 | `.github/workflows/reusable-release.yml` | Verify package and publish it as a GitHub release asset | Application caller job, optional |
 | `.github/workflows/ci.yml` | Self-test of this repository; pull requests also need a `CHANGELOG.md` entry | Push, pull request, manual |
-| `.github/actions/validate-pipeline/action.yml` | Composite: YAML, JSON, pinned reference and configuration checks | Job `initialization` |
+| `.github/actions/validate-pipeline/action.yml` | Composite: Configuration, YAML lint, JSON and pinned reference checks | Job `initialization` |
+| `.github/actions/validate-pipeline/yamllint.yml` | Central yamllint rules | `validate-pipeline` |
+| `.github/actions/validate-pipeline/requirements.txt` | Hash-pinned yamllint | `validate-pipeline` |
 | `.github/actions/deploy-guard/action.yml` | Composite: Deployment input validation and branch guard | Job `initialization` |
-| `.github/actions/validate-ci-inputs/action.yml` | Composite: CI input validation | `reusable-ci.yml` |
-| `.github/actions/setup-runtime/action.yml` | Composite: Python or Node.js setup | `reusable-ci.yml` |
+| `.github/actions/validate-ci-inputs/action.yml` | Composite: CI input validation | Job `initialization`, `reusable-ci.yml` |
+| `.github/actions/setup-runtime/action.yml` | Composite: Python or Node.js setup | Job `initialization`, `reusable-ci.yml` |
 | `.github/actions/package-artifact/action.yml` | Composite: Archive, SHA-256, upload | `reusable-ci.yml` |
 | `.github/actions/secret-scan/action.yml` | Composite: Gitleaks | Job `security` |
 | `.github/actions/codeql-scan/action.yml` | Composite: CodeQL analysis and SARIF upload | Job `security` |
 | `.github/actions/codeql-report/action.yml` | Composite: Report and CodeQL severity gate | Job `ghas-report` |
 | `.github/actions/dependency-scan/action.yml` | Composite: Dependency review, OSV-Scanner, severity gate | Job `dependencies` |
-| `.github/actions/validate-deploy-script/action.yml` | Composite: Deploy script validation | `reusable-cd.yml` |
+| `.github/actions/validate-deploy-script/action.yml` | Composite: Deploy script validation | Job `initialization`, `reusable-cd.yml` |
 | `.github/actions/verify-package/action.yml` | Composite: Download, SHA-256 check, unpack | `reusable-cd.yml`, `reusable-release.yml` |
 | `.github/actions/build-scan-image/action.yml` | Composite: Image build and Trivy gate | `reusable-container.yml` |
 | `.github/actions/push-image/action.yml` | Composite: GHCR push | `reusable-container.yml` |
@@ -65,7 +67,7 @@ flowchart TD
 | Stage | Job | Controls | Gaps (not implemented or manual) |
 | --- | --- | --- | --- |
 | Commit or pull request | | Branch ruleset (repository setting) | Planning and threat modelling |
-| Initialization | `initialization` | YAML syntax, JSON, pinned references, configuration | Caller check runs manually (`scripts/check_caller.py`) |
+| Initialization | `initialization` | Inputs, deploy script, configuration, YAML lint, JSON, pinned references | Caller check runs manually (`scripts/check_caller.py`) |
 | Build and test | `ci` | Build, test, package SHA-256 | |
 | Security scan | `security`, `ghas-report`, `dependencies` | Gitleaks, CodeQL, dependency review, OSV-Scanner, severity gates | SBOM, provenance |
 | Deploy | `cd` | Opt-in, branch guard, never on pull requests or schedules, environment rules, SHA-256 check | Monitoring, rollback |
@@ -213,19 +215,25 @@ The caller job must grant the full first row, even when deployment is disabled.
 
 ### initialization
 
-1. Checks out the application source.
-2. If `deploy-enabled`, requires `deploy-environment`, `deploy-script`,
+Steps run in this order and the first failure stops the run.
+
+1. Validates `runtime`, versions, and build and test settings.
+2. Checks out the application source.
+3. If `deploy-enabled`, requires `deploy-environment`, `deploy-script`,
    `artifact-path`, and at least one `deploy-branches` entry in the form
    `refs/heads/<name>` or `refs/tags/<name>`.
-3. If `deploy-enabled`, sets output `deploy-allowed` to `true` only when the
+4. If `deploy-enabled`, sets output `deploy-allowed` to `true` only when the
    event is not `pull_request`, `pull_request_target`, or `schedule` and
    `github.ref` exactly matches a `deploy-branches` entry. Otherwise it writes
    the reason to the job summary.
-4. Parses every tracked `.yml` and `.yaml` under `.github/`.
-5. Validates tracked JSON under `.github/`. Checks that `uses:` references in
+5. If `deploy-enabled`, requires `deploy-script` to be a tracked `.sh` file.
+6. Requires both files in `.github/pipeline/` with `version: 1`.
+7. Lints every tracked `.yml` and `.yaml` under `.github/` with
+   `yamllint --strict` and the central rules. Warnings fail, files need `---`,
+   and inline `yamllint` directives are rejected.
+8. Validates tracked JSON under `.github/`. Checks that `uses:` references in
    YAML under `.github/` or `test/` are pinned to a full SHA (images to a
    digest) and that remote commits exist.
-6. Requires both files in `.github/pipeline/` with `version: 1`.
 
 The application repository's own workflows are checked too. Any floating
 reference fails the run. The `@REPLACE_WITH_RELEASE_SHA` placeholder is
@@ -350,8 +358,9 @@ remains the restricted view.
 
 ## 8. Limits to know
 
-- The YAML check in the pipeline is a syntax parse only. `tests/test_policy.py`
-  checks this repository's workflows, not an application's.
+- The YAML check in the pipeline is `yamllint`: syntax and style, not workflow
+  semantics. `tests/test_policy.py` checks this repository's workflows, not an
+  application's.
 - `$/` action references need runner 2.336.0 or newer and are not available on
   GitHub Enterprise Server.
 - `scripts/check_caller.py` runs only when someone runs it; the pipeline does

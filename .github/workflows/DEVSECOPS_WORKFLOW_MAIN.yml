@@ -1,3 +1,4 @@
+---
 name: DEVSECOPS_WORKFLOW_MAIN
 
 on:
@@ -113,6 +114,16 @@ jobs:
     outputs:
       deploy-allowed: ${{ steps.guard.outputs.allowed == 'true' }}
     steps:
+      - name: Validate CI inputs
+        uses: $/.github/actions/validate-ci-inputs
+        with:
+          runtime: ${{ inputs['runtime'] }}
+          runtime-version: ${{ inputs['runtime-version'] }}
+          build-command: ${{ inputs['build-command'] }}
+          skip-build: ${{ inputs['skip-build'] }}
+          test-command: ${{ inputs['test-command'] }}
+          skip-tests: ${{ inputs['skip-tests'] }}
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,6 +138,18 @@ jobs:
           deploy-script: ${{ inputs['deploy-script'] }}
           artifact-path: ${{ inputs['artifact-path'] }}
           deploy-branches: ${{ inputs['deploy-branches'] }}
+
+      - name: Validate deployment script
+        if: inputs['deploy-enabled']
+        uses: $/.github/actions/validate-deploy-script
+        with:
+          deploy-script: ${{ inputs['deploy-script'] }}
+
+      - name: Set up Python for pipeline checks
+        uses: $/.github/actions/setup-runtime
+        with:
+          runtime: python
+          runtime-version: '3.12'
 
       - name: Validate pipeline files
         uses: $/.github/actions/validate-pipeline

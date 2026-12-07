@@ -1,3 +1,4 @@
+---
 name: Secret scan
 description: Scan the checkout (full history needed) with the pinned Gitleaks CLI
 
