@@ -1,3 +1,4 @@
+---
 name: Build and scan image
 description: Validate inputs, build the image, scan it with Trivy and upload the results
 

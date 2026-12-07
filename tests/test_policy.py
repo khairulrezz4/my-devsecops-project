@@ -109,6 +109,13 @@ class WorkflowPolicyTests(unittest.TestCase):
                     elif path != TEMPLATE:
                         self.assertIsNone(check_target(target))
 
+    def test_steps_call_local_actions_by_root_path(self):
+        for path in WORKFLOWS + ACTIONS:
+            for owner, owner_steps in steps(load(path)):
+                for step in owner_steps:
+                    with self.subTest(f"{path.relative_to(ROOT)}:{owner}:{step.get('name')}"):
+                        self.assertFalse(str(step.get("uses", "")).startswith("./"), "a step's ./ resolves in the caller's checkout; use $/")
+
 
 class GateDefaultTests(unittest.TestCase):
     """Loosening a gate default must be a deliberate, reviewed edit to this test."""
@@ -134,6 +141,19 @@ class GateDefaultTests(unittest.TestCase):
             for name, default in expected.items():
                 with self.subTest(f"{relative}:{name}"):
                     self.assertEqual(declared[name].get("default"), default)
+
+    def test_yaml_lint_rules_are_unchanged(self):
+        self.assertEqual(
+            load(ROOT / ".github/actions/validate-pipeline/yamllint.yml"),
+            {
+                "extends": "default",
+                "rules": {
+                    "line-length": "disable",
+                    "truthy": {"check-keys": False},
+                    "comments": {"min-spaces-from-content": 1},
+                },
+            },
+        )
 
     def test_codeql_gate_script_default_is_unchanged(self):
         source = (ROOT / "scripts/codeql_gate.py").read_text(encoding="utf-8")
