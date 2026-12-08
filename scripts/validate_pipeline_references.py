@@ -4,6 +4,7 @@ Every uses key is read from parsed YAML and must be pinned to a full SHA or a
 digest. The one exception is a job-level call of a reusable workflow of this
 repository at exactly @main, in the first document of a file under
 .github/workflows or .github/templates (guide section 8).
+Local actions that a checked file uses are checked too, wherever they are stored.
 """
 
 from __future__ import annotations
@@ -25,17 +26,24 @@ CENTRAL_REPOSITORY = "khairulrezz4/my-devsecops-project"
 # Accepted exception, guide section 8.
 CENTRAL_MAIN_PATTERN = re.compile(re.escape(CENTRAL_REPOSITORY) + r"/\.github/workflows/[A-Za-z0-9_-]+\.yml@main")
 WORKFLOW_SUFFIXES = (".yml", ".yaml")
+ACTION_FILES = ("action.yml", "action.yaml")
 CENTRAL_MAIN_DIRECTORIES = {(".github", "workflows"), (".github", "templates")}
 
 
 def tracked_files(pattern: str) -> list[Path]:
+    # -z: otherwise git quotes unusual names, and a quoted path matches no file.
     result = subprocess.run(
-        ["git", "ls-files", "--", pattern],
+        ["git", "ls-files", "-z", "--", pattern],
         check=True,
         capture_output=True,
-        text=True,
     )
-    return [path for line in result.stdout.splitlines() if line and (path := Path(line)).exists()]
+    # Only files deleted from the working tree and broken symlinks do not exist.
+    return [path for name in os.fsdecode(result.stdout).split("\0") if name and (path := Path(name)).exists()]
+
+
+def shown(path: Path) -> str:
+    """Return the path for a message; escaped, so a file name cannot start a new log line."""
+    return repr(path.as_posix())[1:-1]
 
 
 def validate_json() -> None:
@@ -44,7 +52,7 @@ def validate_json() -> None:
         try:
             json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
-            failures.append(f"{path}: invalid JSON ({error})")
+            failures.append(f"{shown(path)}: invalid JSON ({error})")
     if failures:
         raise SystemExit("\n".join(failures))
     print("JSON validation passed.")
@@ -101,6 +109,13 @@ def check_local(target: str) -> str | None:
     return None
 
 
+def local_action_files(target: str) -> list[Path]:
+    """Return the metadata files of a local action; none for a workflow or a Dockerfile-only action."""
+    # normpath gives each file one name, so it is checked once and by its real folder.
+    folder = Path(os.path.normpath(target.removeprefix("$/")))
+    return [path for name in ACTION_FILES if (path := folder / name).is_file()]
+
+
 def is_central_main(target: str) -> bool:
     """Return whether target is a reusable workflow of the central repository at exactly @main."""
     return CENTRAL_MAIN_PATTERN.fullmatch(target) is not None
@@ -152,21 +167,24 @@ def validate_references() -> None:
         try:
             found = uses_references(text)
         except (yaml.YAMLError, RecursionError) as error:
-            runnable = path.parts[0] == ".github" or path.name in ("action.yml", "action.yaml")
+            runnable = path.parts[0] == ".github" or path.name in ACTION_FILES
             if runnable or "uses:" in text:
-                failures.append(f"{path}: invalid YAML ({' '.join(str(error).split())})")
+                failures.append(f"{shown(path)}: invalid YAML ({' '.join(str(error).split())})")
             else:
-                print(f"::notice::{path}: not valid YAML and has no uses:, skipped")
+                print(f"::notice::{shown(path)}: not valid YAML and has no uses:, skipped")
             continue
         for line_number, target, job_call in found:
             if target.startswith(("./", "$/")):
                 if reason := check_local(target):
-                    failures.append(f"{path}:{line_number}: {reason}: {target!r}")
+                    failures.append(f"{shown(path)}:{line_number}: {reason}: {target!r}")
+                else:
+                    # This loop also visits the files added here, so nested local actions are followed.
+                    workflow_files += [file for file in local_action_files(target) if file not in workflow_files]
                 continue
             if job_call and is_central_main(target) and path.parts[:2] in CENTRAL_MAIN_DIRECTORIES:
                 continue
             if reason := check_target(target):
-                failures.append(f"{path}:{line_number}: {reason}: {target!r}")
+                failures.append(f"{shown(path)}:{line_number}: {reason}: {target!r}")
                 continue
             if target.startswith("docker://"):
                 continue
