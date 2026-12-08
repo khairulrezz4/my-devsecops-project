@@ -316,11 +316,14 @@ Steps run in this order and the first failure stops the run.
     `yamllint --strict` and the central rules. Warnings fail, files need `---`,
     and inline `yamllint` directives are rejected.
 11. Validates tracked JSON under `.github/`. Reads every `uses` key from the
-    parsed YAML under `.github/` or `test/`, however it is written, and checks
+    parsed YAML under `.github/` or `test/`, however it is written, and from the
+    `action.yml` or `action.yaml` of every local action (`./` or `$/`) that a
+    checked file uses, wherever it is stored, including nested ones, and checks
     that it is pinned to a full SHA (images to a digest), except the `@main`
     references below, and that remote commits exist. A file that does not parse
     fails if it is under the root `.github/`, is an `action.yml` or
     `action.yaml`, or contains `uses:`; any other is skipped with a notice.
+    File names may hold any characters.
 
 Mapping rules: a target has an `environment` (letters, digits, `.`, `_`, `/`,
 `-`), `branchPatterns` for `refs/heads/`, and optional `tagPatterns` for
@@ -581,8 +584,12 @@ no longer exist.
   GitHub Enterprise Server.
 - `scripts/check_caller.py` runs only when someone runs it; the pipeline does
   not check its own caller.
-- The reference check reads only `.github/` and `test/` directories. A local
-  action stored elsewhere is not checked.
+- The reference check reads `.github/` and `test/` directories, and follows
+  local actions from there. It does not read an action stored elsewhere that
+  no checked file uses (for example one published for other repositories, or a
+  vendored copy), an action in a submodule, or an action created or checked
+  out during the run. It does not check the `image` of a Docker action or the
+  `FROM` lines of a Dockerfile.
 - `build-list.json` drives nothing. In `deployment-targets.json`, only
   `environment`, `branchPatterns`, and `tagPatterns` are used, and only when
   `deploy-from-mapping` is true. `deployCommand`, `requiresApproval`,

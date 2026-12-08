@@ -7,13 +7,13 @@ runs:
   steps:
     - name: Validate pipeline configuration
       shell: bash
-      run: python "$GITHUB_ACTION_PATH/../../../scripts/validate_pipeline_config.py"
+      run: python -I "$GITHUB_ACTION_PATH/../../../scripts/validate_pipeline_config.py"
 
     - name: Lint pipeline YAML
       shell: bash
       run: |
         set -euo pipefail
-        mapfile -t yaml_files < <(git ls-files '.github/*.yml' '.github/*.yaml')
+        mapfile -d '' -t yaml_files < <(git ls-files -z '.github/*.yml' '.github/*.yaml')
         if (( ${#yaml_files[@]} == 0 )); then
           echo "::error::No workflow YAML files were found."
           exit 1

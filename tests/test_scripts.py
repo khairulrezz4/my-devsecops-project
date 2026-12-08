@@ -1,6 +1,8 @@
 import contextlib
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -135,6 +137,13 @@ FORMS = (
     "      - ? {uses: actions/checkout@main}\n        : x\n",
 )
 BOMB = "a0: &a0 {uses: x/y@v1}\n" + "".join(f"a{n}: &a{n} [{', '.join([f'*a{n - 1}'] * 9)}]\n" for n in range(1, 41))
+
+
+COMPOSITE = "runs:\n  using: composite\n  steps:\n    - uses: {}\n"
+
+
+def caller(reference):
+    return f"jobs:\n  j:\n    steps:\n      - uses: {reference}\n"
 
 
 class ReferenceTests(unittest.TestCase):
@@ -315,6 +324,90 @@ class ReferenceTests(unittest.TestCase):
 
     def test_main_stays_rejected_by_the_check_for_this_repositorys_own_workflows(self):
         self.assertIsNotNone(check_target(f"{CENTRAL_REPOSITORY}/.github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml@main"))
+
+    def validate_repository(self, files, deleted=(), check=None):
+        with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
+            for name, text in files.items():
+                path = Path(name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            for command in (["init", "-q"], ["config", "core.quotePath", "true"], ["add", "-A", "-f"]):
+                subprocess.run(["git", *command], check=True, capture_output=True)
+            for name in deleted:
+                Path(name).unlink()
+            with (
+                mock.patch.object(validate_pipeline_references, "verify_commit") as verify,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                (check or validate_pipeline_references.validate_references)()
+            return verify
+
+    def test_unusual_file_names_are_checked(self):
+        files = {"test/é/action.yml": COMPOSITE.format("actions/checkout@v4")}
+        if sys.platform == "linux":
+            # Windows cannot create these names.
+            files["test/a\n::warning::b/action.yml"] = files["test/é/action.yml"]
+            files[f"test/{os.fsdecode(b'\xff')}/action.yml"] = files["test/é/action.yml"]
+        with self.assertRaises(SystemExit) as raised:
+            self.validate_repository(files)
+        lines = str(raised.exception).splitlines()
+        self.assertEqual(len(lines), len(files))
+        self.assertFalse([line for line in lines if line.startswith("::")])
+
+    def test_json_with_a_non_ascii_name_is_checked(self):
+        with self.assertRaises(SystemExit):
+            self.validate_repository({".github/é.json": "{"}, check=validate_pipeline_references.validate_json)
+
+    def test_deleted_tracked_file_is_skipped(self):
+        self.validate_repository({"test/x.yml": COMPOSITE.format("actions/checkout@v4")}, deleted=["test/x.yml"])
+
+    def test_used_local_actions_are_checked_wherever_they_are(self):
+        floating = COMPOSITE.format("actions/checkout@v4")
+        pinned_user = COMPOSITE.format("./tools/b")
+        for name, files in {
+            "./": {"action.yml": floating, ".github/workflows/w.yml": caller("./")},
+            "./tools/a": {"tools/a/action.yml": floating, ".github/workflows/w.yml": caller("./tools/a")},
+            "$/tools/a": {"tools/a/action.yml": floating, ".github/workflows/w.yml": caller("$/tools/a")},
+            "nested": {
+                "tools/a/action.yml": pinned_user,
+                "tools/b/action.yaml": floating,
+                ".github/workflows/w.yml": caller("./tools/a"),
+            },
+            "not YAML": {"tools/a/action.yml": "{{ if }}\nkey: [\n", ".github/workflows/w.yml": caller("./tools/a")},
+        }.items():
+            with self.subTest(name), self.assertRaises(SystemExit):
+                self.validate_repository(files)
+
+    def test_sha_in_a_used_local_action_is_verified(self):
+        sha = "a" * 40
+        verify = self.validate_repository(
+            {"tools/a/action.yml": COMPOSITE.format(f"a/b@{sha}"), ".github/workflows/w.yml": caller("./tools/a")}
+        )
+        verify.assert_called_once_with("a/b", sha)
+
+    def test_unused_vendored_action_is_not_read(self):
+        self.validate_repository(
+            {"vendor/x/action.yml": COMPOSITE.format("actions/checkout@v4"), ".github/workflows/w.yml": "name: x\n"}
+        ).assert_not_called()
+
+    def test_local_action_cycle_ends(self):
+        self.validate_repository(
+            {
+                "tools/a/action.yml": COMPOSITE.format("./tools/b"),
+                "tools/b/action.yml": COMPOSITE.format("./tools/a"),
+                ".github/workflows/w.yml": caller("./tools/a"),
+            }
+        ).assert_not_called()
+
+    def test_central_main_is_rejected_in_a_used_local_action(self):
+        central = f"{CENTRAL}/reusable-cleanup.yml@main"
+        for name, action, reference in (
+            ("step", COMPOSITE.format(central), "./tools/a"),
+            ("job", f"jobs:\n  j:\n    uses: {central}\n", "./tools/a"),
+            ("indirect", COMPOSITE.format(central), "./.github/workflows/../../tools/a"),
+        ):
+            with self.subTest(name), self.assertRaises(SystemExit):
+                self.validate_repository({"tools/a/action.yml": action, ".github/workflows/w.yml": caller(reference)})
 
 
 if __name__ == "__main__":

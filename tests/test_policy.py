@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -398,6 +399,48 @@ class PipelineGateTests(unittest.TestCase):
             self.assertNotIn("continue-on-error", item)
         for step in self.gate["steps"]:
             self.assertNotIn("checkout", step.get("uses", ""))
+
+
+class ValidatePipelineActionTests(unittest.TestCase):
+    def setUp(self):
+        self.steps = load(ROOT / ".github/actions/validate-pipeline/action.yml")["runs"]["steps"]
+
+    def run_lint(self, text):
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash, "bash is required to test the lint script")
+        script = next(step["run"] for step in self.steps if step["name"] == "Lint pipeline YAML")
+        # Stub python: pip succeeds, yamllint succeeds when its last argument is a file. Nothing is installed.
+        stub = 'python() { [[ "$3" == pip || -f "${!#}" ]]; }\n'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, ".github/workflows/é.yml")
+            path.parent.mkdir(parents=True)
+            path.write_text(text, encoding="utf-8")
+            for command in (["init", "-q"], ["config", "core.quotePath", "true"], ["add", "-A", "-f"]):
+                subprocess.run(["git", *command], cwd=directory, check=True, capture_output=True)
+            env = {**os.environ, "GITHUB_ACTION_PATH": ""}
+            return subprocess.run(
+                [bash, "-c", stub + script],
+                cwd=directory,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+
+    def test_python_always_runs_isolated(self):
+        for step in self.steps:
+            for line in step["run"].splitlines():
+                if line.lstrip().startswith("python "):
+                    with self.subTest(line):
+                        self.assertTrue(line.lstrip().startswith("python -I "))
+
+    def test_lint_step_reads_non_ascii_names(self):
+        self.assertEqual(self.run_lint("name: x\n").returncode, 0)
+        result = self.run_lint("# yamllint disable\nname: x\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Remove inline yamllint directives", result.stdout)
 
 
 class ScriptPolicyTests(unittest.TestCase):

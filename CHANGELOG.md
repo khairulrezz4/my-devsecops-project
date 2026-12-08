@@ -4,6 +4,19 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 08-12-2026 21:39 MYT - Close three gaps in the pinned-reference check
+
+- Files with non-ASCII or other unusual names were skipped by the reference
+  and JSON checks; they are now checked, and valid ones can pass yamllint.
+- Local actions outside `.github/` and `test/` are now checked when a checked
+  file uses them. Unused and vendored actions are not read.
+- `validate_pipeline_config.py` now runs with `python -I`.
+- An application can newly fail on its next run if such a file holds an
+  unpinned or invalid reference; pin it to a full SHA.
+- Updated tests and guide sections 5 and 8. No permission, secret, dependency,
+  or `@main` rule changed. Human security review is required before merge or
+  deployment.
+
 ## 08-12-2026 21:13 MYT - Call the central pipeline at @main
 
 - `pipeline_dso.yaml` and `cleanup_dso.yaml` now call the central workflows at
