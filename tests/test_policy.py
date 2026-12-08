@@ -15,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import check_docs
-from validate_pipeline_references import USES_PATTERN, check_local, check_target
+from validate_pipeline_references import CENTRAL_REPOSITORY, check_local, check_target, uses_references
 
-WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
+WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.y*ml"))
 ACTIONS = sorted((ROOT / ".github/actions").glob("*/action.yml"))
 TEMPLATE = ROOT / ".github/templates/pipeline_dso.yaml"
 CLEANUP_TEMPLATE = ROOT / ".github/templates/cleanup_dso.yaml"
@@ -103,11 +103,7 @@ class WorkflowPolicyTests(unittest.TestCase):
 
     def test_remote_references_are_pinned(self):
         for path in WORKFLOWS + ACTIONS + TEMPLATES:
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                match = USES_PATTERN.match(line)
-                if not match:
-                    continue
-                target = match.group(1)
+            for number, target, _ in uses_references(path.read_text(encoding="utf-8")):
                 with self.subTest(f"{path.relative_to(ROOT)}:{number}"):
                     if target.startswith(("./", "$/")):
                         self.assertIsNone(check_local(str(ROOT / target.removeprefix("$/"))))
@@ -180,16 +176,19 @@ class TemplatePolicyTests(unittest.TestCase):
         self.job = load(TEMPLATE)["jobs"]["devsecops"]
         self.inputs = load(ORCHESTRATOR)[True]["workflow_call"]["inputs"]
 
-    def test_template_stays_a_safe_placeholder(self):
-        self.assertTrue(self.job["uses"].endswith("@REPLACE_WITH_RELEASE_SHA"))
+    def test_templates_call_only_the_expected_central_references(self):
+        # @main is an accepted exception, so the template references are listed exactly.
+        workflows = f"{CENTRAL_REPOSITORY}/.github/workflows"
+        expected = {
+            TEMPLATE.name: {"devsecops": f"{workflows}/{ORCHESTRATOR.name}@main"},
+            CLEANUP_TEMPLATE.name: {"cleanup": f"{workflows}/reusable-cleanup.yml@main"},
+        }
+        found = {path.name: {name: job["uses"] for name, job in load(path)["jobs"].items()} for path in TEMPLATES}
+        self.assertEqual(found, expected)
         self.assertIs(self.job["with"]["deploy-enabled"], False)
-        self.assertNotIn("steps", self.job)
-        # Templates are exempt from the pin check, so every template job must stay a placeholder call.
         for path in TEMPLATES:
-            for name, job in load(path)["jobs"].items():
-                with self.subTest(f"{path.name}:{name}"):
-                    self.assertTrue(job["uses"].endswith("@REPLACE_WITH_RELEASE_SHA"))
-                    self.assertNotIn("steps", job)
+            for job in load(path)["jobs"].values():
+                self.assertNotIn("steps", job)
 
     def test_template_passes_only_declared_and_all_required_inputs(self):
         passed = set(self.job["with"])

@@ -33,4 +33,4 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
       shell: bash
-      run: python "$GITHUB_ACTION_PATH/../../../scripts/validate_pipeline_references.py"
+      run: python -I "$GITHUB_ACTION_PATH/../../../scripts/validate_pipeline_references.py"

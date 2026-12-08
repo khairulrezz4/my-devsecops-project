@@ -15,9 +15,10 @@ import check_caller
 
 HEAD = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
 TEMPLATE = (ROOT / ".github/templates/pipeline_dso.yaml").read_text(encoding="utf-8")
-CALLER = TEMPLATE.replace("REPLACE_WITH_RELEASE_SHA", HEAD)
+CALLER = TEMPLATE.replace("@main", f"@{HEAD}")
 ORCHESTRATOR = yaml.safe_load((ROOT / ".github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml").read_text(encoding="utf-8"))
-CLEANUP = (ROOT / ".github/templates/cleanup_dso.yaml").read_text(encoding="utf-8").replace("REPLACE_WITH_RELEASE_SHA", HEAD)
+CLEANUP_TEMPLATE = (ROOT / ".github/templates/cleanup_dso.yaml").read_text(encoding="utf-8")
+CLEANUP = CLEANUP_TEMPLATE.replace("@main", f"@{HEAD}")
 BUILD = '{"version": 1, "artifacts": [{"name": "web-dist", "path": "dist"}]}'
 
 
@@ -41,11 +42,39 @@ class CallerTests(unittest.TestCase):
         build = '{"version": 1, "artifacts": [{"name": "web-dist", "path": "dist"}]}'
         self.assertEqual(self.check(extra={".github/pipeline/build-list.json": build}), [])
 
-    def test_placeholder_sha_fails(self):
-        self.assertFails(self.check(TEMPLATE), "full commit SHA")
+    def test_refs_other_than_main_or_a_full_sha_fail(self):
+        for ref in ("REPLACE_WITH_RELEASE_SHA", "Main", "develop", "refs/heads/main", "main-x", "v1"):
+            with self.subTest(ref), mock.patch.object(check_caller, "central_main", side_effect=AssertionError):
+                self.assertFails(self.check(TEMPLATE.replace("@main", f"@{ref}")), "full commit SHA")
 
     def test_unknown_sha_fails(self):
-        self.assertFails(self.check(TEMPLATE.replace("REPLACE_WITH_RELEASE_SHA", "0" * 40)), "not found at")
+        self.assertFails(self.check(TEMPLATE.replace("@main", "@" + "0" * 40)), "not found at")
+
+    def test_template_at_main_passes_when_main_is_fetched(self):
+        with mock.patch.object(check_caller, "central_main", return_value=HEAD):
+            self.assertEqual(self.check(TEMPLATE, extra={".github/pipeline/build-list.json": BUILD}), [])
+
+    def test_main_that_cannot_be_fetched_fails(self):
+        with mock.patch.object(check_caller, "central_main", return_value=None):
+            self.assertFails(self.check(TEMPLATE), "could not fetch main")
+
+    def test_central_main_returns_none_when_the_fetch_fails(self):
+        with mock.patch.object(check_caller.subprocess, "run", return_value=mock.Mock(returncode=128, stdout="")) as run:
+            self.assertIsNone(check_caller.central_main.__wrapped__(ROOT))
+        self.assertEqual(run.call_count, 1)
+
+    def test_central_main_returns_the_fetched_commit(self):
+        results = [mock.Mock(returncode=0), mock.Mock(returncode=0, stdout=f"{HEAD}\n")]
+        with mock.patch.object(check_caller.subprocess, "run", side_effect=results) as run:
+            self.assertEqual(check_caller.central_main.__wrapped__(ROOT), HEAD)
+        self.assertEqual(
+            run.call_args_list[0].args[0],
+            ["git", "-C", str(ROOT), "fetch", "--quiet", "--no-tags", "https://github.com/khairulrezz4/my-devsecops-project.git", "refs/heads/main"],
+        )
+
+    def test_wrong_case_owner_at_main_fails(self):
+        with mock.patch.object(check_caller, "central_main", side_effect=AssertionError):
+            self.assertFails(self.check(TEMPLATE.replace("khairulrezz4/", "Khairulrezz4/")), "not pinned to a full 40-character SHA")
 
     def test_undeclared_input_fails(self):
         self.assertFails(self.check(CALLER.replace("      deploy-enabled: false", "      deploy-enabled: false\n      bogus: x")), "'bogus' is not declared")
@@ -96,6 +125,13 @@ class CallerTests(unittest.TestCase):
     def test_filled_cleanup_template_passes(self):
         self.assertEqual(self.check_cleanup(), [])
 
+    def test_cleanup_template_at_main_passes_when_main_is_fetched(self):
+        with mock.patch.object(check_caller, "central_main", return_value=HEAD):
+            self.assertEqual(self.check_cleanup(CLEANUP_TEMPLATE), [])
+
+    def test_cleanup_at_another_ref_fails(self):
+        self.assertFails(self.check_cleanup(CLEANUP.replace(HEAD, "develop")), "full commit SHA")
+
     def test_cleanup_job_without_contents_read_fails(self):
         errors = self.check_cleanup(CLEANUP.replace("      contents: read\n", "", 1))
         self.assertFails(errors, "permissions must be exactly")
@@ -107,6 +143,30 @@ class CallerTests(unittest.TestCase):
     def test_unpinned_application_action_fails(self):
         extra = {".github/workflows/lint.yml": "on: push\npermissions:\n  contents: read\njobs:\n  l:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n"}
         self.assertFails(self.check(extra=extra), "lint.yml: line 8")
+
+    def test_central_composite_action_at_main_fails(self):
+        extra = {".github/workflows/lint.yml": "on: push\npermissions:\n  contents: read\njobs:\n  l:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: khairulrezz4/my-devsecops-project/.github/actions/secret-scan@main\n"}
+        self.assertFails(self.check(extra=extra), "lint.yml: line 8")
+
+    def lint(self, steps_or_jobs):
+        return {".github/workflows/lint.yml": "on: push\npermissions:\n  contents: read\njobs:\n  l:\n    runs-on: ubuntu-latest\n" + steps_or_jobs}
+
+    def test_inline_step_reference_fails(self):
+        self.assertFails(self.check(extra=self.lint("    steps: [{uses: actions/checkout@main}]\n")), "lint.yml: line 7")
+
+    def test_central_workflow_at_main_in_a_step_fails(self):
+        extra = self.lint("    steps:\n      - uses: khairulrezz4/my-devsecops-project/.github/workflows/reusable-cleanup.yml@main\n")
+        self.assertFails(self.check(extra=extra), "lint.yml: line 8")
+
+    def test_duplicate_job_uses_are_all_checked(self):
+        workflow = "khairulrezz4/my-devsecops-project/.github/workflows/reusable-cleanup.yml"
+        extra = {".github/workflows/lint.yml": f"on: push\npermissions:\n  contents: read\njobs:\n  l:\n    uses: {workflow}@develop\n    uses: {workflow}@main\n"}
+        with mock.patch.object(check_caller, "central_main", return_value=HEAD):
+            self.assertFails(self.check(extra=extra), "lint.yml: line 6")
+
+    def test_template_ref_with_a_comment_character_fails(self):
+        with mock.patch.object(check_caller, "central_main", side_effect=AssertionError):
+            self.assertFails(self.check(TEMPLATE.replace("@main", "@main#x")), "full commit SHA")
 
     def test_missing_pipeline_json_fails(self):
         self.assertFails(self.check(pipeline=False), "build-list.json")

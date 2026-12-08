@@ -2,8 +2,9 @@
 
 Usage: python scripts/check_caller.py <application-repository>
 
-Run from the central repository root. Called workflows are read at the pinned
-SHA from this repository's git history, so the SHA must be fetched locally.
+Run from the central repository root. Called workflows are read from git
+history at the pinned SHA, which must be fetched locally. For @main, the script
+fetches the current main from GitHub, which needs network access.
 """
 
 from __future__ import annotations
@@ -11,12 +12,13 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 
 import yaml
 
 from validate_pipeline_config import BUILD_LIST, DEPLOYMENT_TARGETS, load
-from validate_pipeline_references import SHA_PATTERN, USES_PATTERN, check_target
+from validate_pipeline_references import CENTRAL_REPOSITORY, SHA_PATTERN, check_target, is_central_main, uses_references
 
 TEMPLATE = Path(".github/templates/pipeline_dso.yaml")
 LEVELS = {"read": 1, "write": 2}
@@ -33,11 +35,16 @@ def normalize(path: str) -> str:
     return str(path).strip().removeprefix("./").rstrip("/")
 
 
-def central_slug(central: Path) -> str:
-    """Return owner/repository as written in the caller template."""
-    document = yaml.safe_load((central / TEMPLATE).read_text(encoding="utf-8"))
-    uses = document["jobs"]["devsecops"]["uses"]
-    return "/".join(uses.split("/")[:2])
+@cache
+def central_main(central: Path) -> str | None:
+    """Fetch main of the central repository and return its commit, or None on failure."""
+    git = ["git", "-C", str(central)]
+    url = f"https://github.com/{CENTRAL_REPOSITORY}.git"
+    fetch = subprocess.run([*git, "fetch", "--quiet", "--no-tags", url, "refs/heads/main"], check=False)
+    if fetch.returncode != 0:
+        return None
+    head = subprocess.run([*git, "rev-parse", "FETCH_HEAD"], capture_output=True, text=True, check=False)
+    return head.stdout.strip() if head.returncode == 0 else None
 
 
 def show(central: Path, commit: str, path: str) -> dict | None:
@@ -61,12 +68,16 @@ def required_permissions(called: dict) -> dict[str, str]:
     return needed
 
 
-def check_call(name: str, job: dict, central: Path, slug: str) -> list[str]:
+def check_call(name: str, job: dict, central: Path) -> list[str]:
     """Return problems with one job that calls a central workflow."""
     target = job["uses"]
     path_part, _, commit = target.partition("@")
-    workflow = path_part.removeprefix(f"{slug}/")
-    if not SHA_PATTERN.fullmatch(commit):
+    workflow = path_part.removeprefix(f"{CENTRAL_REPOSITORY}/")
+    if is_central_main(target):
+        commit = central_main(central)
+        if commit is None:
+            return [f"job {name}: could not fetch main of {CENTRAL_REPOSITORY}; {workflow} was not checked"]
+    elif not SHA_PATTERN.fullmatch(commit):
         return [f"job {name}: pin {workflow} to a full commit SHA, not '{commit}'"]
     called = show(central, commit, workflow)
     if called is None:
@@ -99,7 +110,7 @@ def check_call(name: str, job: dict, central: Path, slug: str) -> list[str]:
     return errors
 
 
-def check_workflow(path: Path, central: Path, slug: str) -> tuple[list[str], int, set[str]]:
+def check_workflow(path: Path, central: Path) -> tuple[list[str], int, set[str]]:
     """Return problems in one application workflow, its central call count, and artifact paths."""
     text = path.read_text(encoding="utf-8")
     try:
@@ -114,16 +125,17 @@ def check_workflow(path: Path, central: Path, slug: str) -> tuple[list[str], int
         errors.append("do not trigger on pull_request_target")
     if document.get("permissions") != {"contents": "read"}:
         errors.append("set workflow permissions to exactly {contents: read}")
-    for number, line in enumerate(text.splitlines(), 1):
-        match = USES_PATTERN.match(line)
-        if match and not match.group(1).startswith(("./", f"{slug}/")) and (reason := check_target(match.group(1))):
-            errors.append(f"line {number}: {reason}: {match.group(1)}")
+    for number, target, job_call in uses_references(text):
+        if target.startswith("./") or (job_call and is_central_main(target)):
+            continue
+        if reason := check_target(target):
+            errors.append(f"line {number}: {reason}: {target!r}")
     calls = 0
     artifacts: set[str] = set()
     for name, job in (document.get("jobs") or {}).items():
-        if isinstance(job, dict) and str(job.get("uses", "")).startswith(f"{slug}/"):
+        if isinstance(job, dict) and str(job.get("uses", "")).startswith(f"{CENTRAL_REPOSITORY}/"):
             calls += 1
-            errors += check_call(name, job, central, slug)
+            errors += check_call(name, job, central)
             if artifact := (job.get("with") or {}).get("artifact-path"):
                 artifacts.add(normalize(artifact))
     return errors, calls, artifacts
@@ -131,18 +143,17 @@ def check_workflow(path: Path, central: Path, slug: str) -> tuple[list[str], int
 
 def check_app(app: Path, central: Path = Path(".")) -> list[str]:
     """Return every onboarding problem for the application repository."""
-    slug = central_slug(central)
     errors: list[str] = []
     calls = 0
     artifacts: set[str] = set()
     workflows = sorted((app / ".github/workflows").glob("*.y*ml"))
     for path in workflows:
-        found, count, paths = check_workflow(path, central, slug)
+        found, count, paths = check_workflow(path, central)
         calls += count
         artifacts |= paths
         errors += [f"{path.relative_to(app).as_posix()}: {message}" for message in found]
     if calls == 0:
-        errors.append(f"no workflow calls {slug}; copy {TEMPLATE.as_posix()} to .github/workflows/")
+        errors.append(f"no workflow calls {CENTRAL_REPOSITORY}; copy {TEMPLATE.as_posix()} to .github/workflows/")
     try:
         listed = {normalize(a.get("path", "")) for a in load(app / BUILD_LIST, "artifacts") if isinstance(a, dict)}
         errors += [f"{BUILD_LIST.as_posix()}: add an artifact with path '{a}' to match artifact-path" for a in sorted(artifacts - listed)]

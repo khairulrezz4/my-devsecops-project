@@ -48,7 +48,7 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `scripts/dependency_gate.py` | Dependency severity gate from OSV-Scanner JSON | Job `dependencies` |
 | `scripts/cleanup_runs.py` | Selects and deletes old runs through `gh` | `cleanup-runs` |
 | `scripts/job_summary.py` | Lists the jobs of the current run attempt through `gh`, as a summary table and log lines | `job-summary` |
-| `scripts/check_caller.py` | Checks an application's calls to the central workflows at the pinned SHA | `tests/test_check_caller.py` |
+| `scripts/check_caller.py` | Checks an application's calls to the central workflows at `main` or the pinned SHA | `tests/test_check_caller.py` |
 | `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py` |
 | `.github/pipeline/build-list.json` | Build intent (schema-checked only) | Job `initialization` |
 | `.github/pipeline/deployment-targets.json` | Environment by git ref; read when `deploy-from-mapping` is true, schema-checked always | Job `initialization` |
@@ -142,7 +142,7 @@ flowchart TD
         SELFTEST["ci.yml<br/>job: pipeline"]
         UNIT["ci.yml<br/>job: scripts"]
     end
-    CALLER -->|"uses @40-character SHA"| MAIN["DEVSECOPS_WORKFLOW_MAIN.yml"]
+    CALLER -->|"uses @main or a 40-character SHA"| MAIN["DEVSECOPS_WORKFLOW_MAIN.yml"]
     SELFTEST -->|"uses ./ path"| MAIN
     MAIN --> INIT["initialization"]
     INIT --> CI["ci: reusable-ci.yml"]
@@ -315,9 +315,12 @@ Steps run in this order and the first failure stops the run.
 10. Lints every tracked `.yml` and `.yaml` under `.github/` with
     `yamllint --strict` and the central rules. Warnings fail, files need `---`,
     and inline `yamllint` directives are rejected.
-11. Validates tracked JSON under `.github/`. Checks that `uses:` references in
-    YAML under `.github/` or `test/` are pinned to a full SHA (images to a
-    digest) and that remote commits exist.
+11. Validates tracked JSON under `.github/`. Reads every `uses` key from the
+    parsed YAML under `.github/` or `test/`, however it is written, and checks
+    that it is pinned to a full SHA (images to a digest), except the `@main`
+    references below, and that remote commits exist. A file that does not parse
+    fails if it is under the root `.github/`, is an `action.yml` or
+    `action.yaml`, or contains `uses:`; any other is skipped with a notice.
 
 Mapping rules: a target has an `environment` (letters, digits, `.`, `_`, `/`,
 `-`), `branchPatterns` for `refs/heads/`, and optional `tagPatterns` for
@@ -326,8 +329,13 @@ Mapping rules: a target has an `environment` (letters, digits, `.`, `_`, `/`,
 hold `**`.
 
 The application repository's own workflows are checked too. Any floating
-reference fails the run. The `@REPLACE_WITH_RELEASE_SHA` placeholder is
-accepted only inside a `templates/` directory.
+reference fails the run, with one exception (section 8): a reusable workflow of
+this repository (`.github/workflows/<name>.yml`) at exactly `@main`, called by a
+job (`jobs.<id>.uses`) in the first YAML document of a file under
+`.github/workflows/` or `.github/templates/`, never by a step, from a later
+document, or from another file. Composite actions, other repositories, and
+other refs need a full SHA. This repository's own workflows may not use
+`@main`; `tests/test_policy.py` checks this.
 
 ### ci
 
@@ -528,11 +536,12 @@ the Security tab remains the restricted view.
 1. Copy `.github/templates/pipeline_dso.yaml` to the application's
    `.github/workflows/`.
 2. Copy both files from `.github/pipeline/`.
-3. Replace `REPLACE_WITH_RELEASE_SHA` with a reviewed commit SHA.
+3. Keep `@main` to get central changes on the next run, or replace `main` with
+   a reviewed full commit SHA. Read the exception in section 8 first.
 4. Set the inputs in section 3. To pick the environment from the git ref, set
    `deploy-from-mapping: true` and leave `deploy-environment` empty; edit
    `.github/pipeline/deployment-targets.json` first.
-5. Pin the application's own actions to full SHAs.
+5. Pin every other action the application uses to a full SHA.
 6. From this repository, run `python scripts/check_caller.py <app>` until it
    passes. On success it lists the GitHub settings in steps 7 and 8.
 7. Add a branch ruleset that requires pull requests on protected branches.
@@ -545,14 +554,14 @@ the Security tab remains the restricted view.
    separately.
 9. Optional: to publish an image or a release, add a caller job that
    `needs: devsecops` and calls `reusable-container.yml` or
-   `reusable-release.yml` at the same SHA, with the permissions in section 4.
+   `reusable-release.yml` at the same ref, with the permissions in section 4.
    For releases, add `tags` to the caller's `push` trigger and gate the job on
    `startsWith(github.ref, 'refs/tags/')`. A package pushed for the first time
    is private; make it public in the package settings if users pull it. The
    caller template already triggers on `v*` tags.
    To delete old runs of feature branches, copy
    `.github/templates/cleanup_dso.yaml` to the application's
-   `.github/workflows/`, replace `REPLACE_WITH_RELEASE_SHA` with the same
+   `.github/workflows/`, keep `@main` or replace it with a reviewed full commit
    SHA, and set `workflow-file` to the pipeline's file name. Run
    `python scripts/check_caller.py <app>` until it passes, then merge. Before
    the first 02:00 MYT, start the workflow by hand with `dry-run` on and read
@@ -572,6 +581,8 @@ no longer exist.
   GitHub Enterprise Server.
 - `scripts/check_caller.py` runs only when someone runs it; the pipeline does
   not check its own caller.
+- The reference check reads only `.github/` and `test/` directories. A local
+  action stored elsewhere is not checked.
 - `build-list.json` drives nothing. In `deployment-targets.json`, only
   `environment`, `branchPatterns`, and `tagPatterns` are used, and only when
   `deploy-from-mapping` is true. `deployCommand`, `requiresApproval`,
@@ -644,6 +655,19 @@ no longer exist.
   gate. The list reads the API, which can show a finished job as still running
   for a few seconds.
 
+### Exception: callers may use @main
+
+| Field | Value |
+| --- | --- |
+| Owner | `khairulrezz4` |
+| Review by | 07-03-2027 (DD-MM-YYYY): renew it, or return the templates to a SHA |
+| Scope | All reusable workflows of this repository, called by applications' jobs, in the first YAML document of files under `.github/workflows/` or `.github/templates/`, at exactly `@main`. Not steps, composite actions, other repositories, or this repository's own workflows |
+| Risk | A bad or malicious merge to `main` reaches every `@main` caller on its next run, with the permissions that caller job grants. For cleanup callers, a bad merge can change which runs the next scheduled run deletes, and deletion is permanent |
+| Compensating control | Verified 08-12-2026: the ruleset for `main` requires a pull request and `Pipeline Gate`, with no bypass actors, but requires 0 approving reviews, so CI is the only enforced check. Callers can pin a SHA at any time |
+
+Nothing enforces the review date. A cloud trust policy that checks the
+OIDC claim `job_workflow_ref` sees `@refs/heads/main` for these callers.
+
 ## 9. Changing the pipeline
 
 1. Reuse or extend a reusable workflow or composite action. Do not copy jobs or
@@ -660,7 +684,12 @@ no longer exist.
    references, `${{ }}` in `run`, missing timeouts, broad permissions, or a
    loosened gate default. On
    pull requests, `ci.yml` also fails when `CHANGELOG.md` is unchanged.
-6. Merge by pull request, then move callers to the new reviewed SHA.
+6. Merge by pull request. `@main` callers get the change on their next run,
+   with no step of their own. A new required input, a new permission, a renamed
+   check, or a removed input or output breaks them at once: prefer an optional
+   input with a default, and otherwise agree the change with each caller before
+   the merge. To undo a bad merge, revert it on `main`. Then move SHA-pinned
+   callers to the new reviewed SHA.
 
 To add a stack, keep one orchestrator call and add the language to
 `codeql-languages`. Add one `ci.yml` job that calls

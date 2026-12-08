@@ -4,6 +4,26 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 08-12-2026 21:13 MYT - Call the central pipeline at @main
+
+- `pipeline_dso.yaml` and `cleanup_dso.yaml` now call the central workflows at
+  `@main`, so a change merged here applies to an application's next run;
+  callers pinned to a SHA keep working.
+- The reference check accepts only reusable workflows of this repository at
+  exactly `@main`, called by a job in the first YAML document of a file under
+  `.github/workflows/` or `.github/templates/`. Steps, composite actions, other
+  repositories, and other refs still need a full SHA; this repository's own
+  workflows may not use `@main`.
+- Both reference checks now read `uses` from parsed YAML, not line by line.
+  Unpinned references in inline, quoted, or multi-line form used to pass and
+  now fail. `scripts/check_caller.py` also fetches `main` for `@main` callers
+  and fails if it cannot.
+- Recorded exception with owner, review date 07-03-2027, and risk, in section 8
+  of the guide. For cleanup callers, a bad merge can change which runs the next
+  scheduled run deletes, and deletion is permanent.
+- Updated the tests and the guide; no permission or secret changed. Human
+  security review is required before merge or deployment.
+
 ## 07-12-2026 20:49 MYT - List every job result in Pipeline Gate
 
 - `Pipeline Gate` now lists every other job of the run attempt, with result,
