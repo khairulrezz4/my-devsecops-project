@@ -4,6 +4,13 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 08-12-2026 22:50 MYT - Explain in the README how to use the pipeline
+
+- The README now says what each stage checks, which language stacks are
+  supported, how to add the pipeline to an application from the boilerplate,
+  and how to change the pipeline.
+- It links to the mapping guide for details. No pipeline file changed.
+
 ## 08-12-2026 22:02 MYT - Add boilerplate for each language stack
 
 - Added `.github/boilerplate/node`, `python`, and `container`. Each holds the
