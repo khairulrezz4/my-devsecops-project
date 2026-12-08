@@ -5,8 +5,9 @@
 # .github/pipeline/build-list.json
 # .github/pipeline/deployment-targets.json
 #
-# Replace REPLACE_WITH_RELEASE_SHA with the full commit SHA of a reviewed
-# release of the central workflow. The placeholder does not run.
+# The central workflow is called at @main, so a change merged there applies
+# to your next run. This is a recorded exception: read section 8 of the guide.
+# To control updates yourself, replace main with a reviewed full commit SHA.
 # Add a branch ruleset requiring pull requests to protected branches.
 # Before setting deploy-enabled: true, create the deploy-environment
 # GitHub environment with required reviewers and allowed branches. A
@@ -49,7 +50,7 @@ jobs:
       id-token: write
       pull-requests: read
       security-events: write
-    uses: khairulrezz4/my-devsecops-project/.github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml@REPLACE_WITH_RELEASE_SHA
+    uses: khairulrezz4/my-devsecops-project/.github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml@main
     with:
       runtime: node
       runtime-version: '22'

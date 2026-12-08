@@ -1,4 +1,10 @@
-"""Validate immutable GitHub Actions references and tracked JSON files."""
+"""Validate GitHub Actions references and tracked JSON files.
+
+Every uses key is read from parsed YAML and must be pinned to a full SHA or a
+digest. The one exception is a job-level call of a reusable workflow of this
+repository at exactly @main, in the first document of a file under
+.github/workflows or .github/templates (guide section 8).
+"""
 
 from __future__ import annotations
 
@@ -11,11 +17,15 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import yaml
+
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
-USES_PATTERN = re.compile(r"""^\s*(?:-\s*)?uses:\s*["']?([^\s#"']+)""")
 DOCKER_DIGEST_PATTERN = re.compile(r"^docker://.+@sha256:[0-9a-f]{64}$")
-TEMPLATE_PLACEHOLDER = "@REPLACE_WITH_RELEASE_SHA"
+CENTRAL_REPOSITORY = "khairulrezz4/my-devsecops-project"
+# Accepted exception, guide section 8.
+CENTRAL_MAIN_PATTERN = re.compile(re.escape(CENTRAL_REPOSITORY) + r"/\.github/workflows/[A-Za-z0-9_-]+\.yml@main")
 WORKFLOW_SUFFIXES = (".yml", ".yaml")
+CENTRAL_MAIN_DIRECTORIES = {(".github", "workflows"), (".github", "templates")}
 
 
 def tracked_files(pattern: str) -> list[Path]:
@@ -70,6 +80,8 @@ def verify_commit(repository: str, commit: str) -> None:
 
 def check_target(target: str) -> str | None:
     """Return why a remote reference is not immutably pinned, or None."""
+    if re.search(r"""[\s#"']""", target):
+        return "reference contains whitespace, a quote, or #"
     if target.startswith("docker://"):
         return None if DOCKER_DIGEST_PATTERN.fullmatch(target) else "image is not pinned to a digest"
     repository_path, separator, commit = target.partition("@")
@@ -89,6 +101,42 @@ def check_local(target: str) -> str | None:
     return None
 
 
+def is_central_main(target: str) -> bool:
+    """Return whether target is a reusable workflow of the central repository at exactly @main."""
+    return CENTRAL_MAIN_PATTERN.fullmatch(target) is not None
+
+
+def uses_references(text: str) -> list[tuple[int, str, bool]]:
+    """Return (line, value, is a job-level call) for every uses key, however it is written.
+
+    Raises yaml.YAMLError when the text does not parse. A list value is returned as "".
+    Only the first document can hold job-level calls; later documents are all non-job places.
+    """
+    found: set[tuple[int, str, bool]] = set()
+    # An aliased node can be both a job and a step, so a visit is a node and its place.
+    seen: set[tuple[yaml.Node, str]] = set()
+    stack = [(node, "root" if index == 0 else "") for index, node in enumerate(yaml.compose_all(text, Loader=yaml.SafeLoader))]
+    while stack:
+        node, place = stack.pop()
+        if (node, place) in seen:
+            continue
+        seen.add((node, place))
+        if isinstance(node, yaml.SequenceNode):
+            stack += [(item, "") for item in node.value]
+        elif isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                # A mapping is not a reference, for example a workflow input named uses.
+                if key.value == "uses" and not isinstance(value, yaml.MappingNode):
+                    target = value.value if isinstance(value, yaml.ScalarNode) else ""
+                    found.add((key.start_mark.line + 1, target, place == "job"))
+                if place == "root" and key.value == "jobs":
+                    child = "jobs"
+                else:
+                    child = "job" if place == "jobs" else ""
+                stack += [(key, ""), (value, child)]
+    return sorted(found)
+
+
 def validate_references() -> None:
     references: set[tuple[str, str]] = set()
     failures: list[str] = []
@@ -100,19 +148,25 @@ def validate_references() -> None:
     ]
 
     for path in workflow_files:
-        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            match = USES_PATTERN.match(line)
-            if not match:
-                continue
-            target = match.group(1)
+        text = path.read_text(encoding="utf-8")
+        try:
+            found = uses_references(text)
+        except (yaml.YAMLError, RecursionError) as error:
+            runnable = path.parts[0] == ".github" or path.name in ("action.yml", "action.yaml")
+            if runnable or "uses:" in text:
+                failures.append(f"{path}: invalid YAML ({' '.join(str(error).split())})")
+            else:
+                print(f"::notice::{path}: not valid YAML and has no uses:, skipped")
+            continue
+        for line_number, target, job_call in found:
             if target.startswith(("./", "$/")):
                 if reason := check_local(target):
-                    failures.append(f"{path}:{line_number}: {reason}: {target}")
+                    failures.append(f"{path}:{line_number}: {reason}: {target!r}")
                 continue
-            if "templates" in path.parts and target.endswith(TEMPLATE_PLACEHOLDER):
+            if job_call and is_central_main(target) and path.parts[:2] in CENTRAL_MAIN_DIRECTORIES:
                 continue
             if reason := check_target(target):
-                failures.append(f"{path}:{line_number}: {reason}: {target}")
+                failures.append(f"{path}:{line_number}: {reason}: {target!r}")
                 continue
             if target.startswith("docker://"):
                 continue
