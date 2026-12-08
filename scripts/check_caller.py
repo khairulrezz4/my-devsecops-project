@@ -20,7 +20,7 @@ import yaml
 from validate_pipeline_config import BUILD_LIST, DEPLOYMENT_TARGETS, load
 from validate_pipeline_references import CENTRAL_REPOSITORY, SHA_PATTERN, check_target, is_central_main, uses_references
 
-TEMPLATE = Path(".github/templates/pipeline_dso.yaml")
+BOILERPLATE = Path(".github/boilerplate")
 LEVELS = {"read": 1, "write": 2}
 MANUAL_SETTINGS = """Settings this check cannot see; make them in GitHub:
 - A branch ruleset requiring pull requests on protected branches.
@@ -153,7 +153,7 @@ def check_app(app: Path, central: Path = Path(".")) -> list[str]:
         artifacts |= paths
         errors += [f"{path.relative_to(app).as_posix()}: {message}" for message in found]
     if calls == 0:
-        errors.append(f"no workflow calls {CENTRAL_REPOSITORY}; copy {TEMPLATE.as_posix()} to .github/workflows/")
+        errors.append(f"no workflow calls {CENTRAL_REPOSITORY}; copy the .github folder of a stack in {BOILERPLATE.as_posix()}/")
     try:
         listed = {normalize(a.get("path", "")) for a in load(app / BUILD_LIST, "artifacts") if isinstance(a, dict)}
         errors += [f"{BUILD_LIST.as_posix()}: add an artifact with path '{a}' to match artifact-path" for a in sorted(artifacts - listed)]

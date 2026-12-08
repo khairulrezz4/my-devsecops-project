@@ -14,11 +14,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import check_caller
 
 HEAD = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-TEMPLATE = (ROOT / ".github/templates/pipeline_dso.yaml").read_text(encoding="utf-8")
-CALLER = TEMPLATE.replace("@main", f"@{HEAD}")
+BOILERPLATE_PIPELINE = (ROOT / ".github/boilerplate/node/.github/workflows/pipeline_dso.yaml").read_text(encoding="utf-8")
+CALLER = BOILERPLATE_PIPELINE.replace("@main", f"@{HEAD}")
 ORCHESTRATOR = yaml.safe_load((ROOT / ".github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml").read_text(encoding="utf-8"))
-CLEANUP_TEMPLATE = (ROOT / ".github/templates/cleanup_dso.yaml").read_text(encoding="utf-8")
-CLEANUP = CLEANUP_TEMPLATE.replace("@main", f"@{HEAD}")
+CLEANUP_BOILERPLATE = (ROOT / ".github/boilerplate/cleanup_dso.yaml").read_text(encoding="utf-8")
+CLEANUP = CLEANUP_BOILERPLATE.replace("@main", f"@{HEAD}")
 BUILD = '{"version": 1, "artifacts": [{"name": "web-dist", "path": "dist"}]}'
 
 
@@ -38,25 +38,25 @@ class CallerTests(unittest.TestCase):
     def assertFails(self, errors, fragment):
         self.assertTrue(any(fragment in e for e in errors), errors)
 
-    def test_filled_template_passes(self):
+    def test_filled_boilerplate_passes(self):
         build = '{"version": 1, "artifacts": [{"name": "web-dist", "path": "dist"}]}'
         self.assertEqual(self.check(extra={".github/pipeline/build-list.json": build}), [])
 
     def test_refs_other_than_main_or_a_full_sha_fail(self):
         for ref in ("REPLACE_WITH_RELEASE_SHA", "Main", "develop", "refs/heads/main", "main-x", "v1"):
             with self.subTest(ref), mock.patch.object(check_caller, "central_main", side_effect=AssertionError):
-                self.assertFails(self.check(TEMPLATE.replace("@main", f"@{ref}")), "full commit SHA")
+                self.assertFails(self.check(BOILERPLATE_PIPELINE.replace("@main", f"@{ref}")), "full commit SHA")
 
     def test_unknown_sha_fails(self):
-        self.assertFails(self.check(TEMPLATE.replace("@main", "@" + "0" * 40)), "not found at")
+        self.assertFails(self.check(BOILERPLATE_PIPELINE.replace("@main", "@" + "0" * 40)), "not found at")
 
-    def test_template_at_main_passes_when_main_is_fetched(self):
+    def test_boilerplate_at_main_passes_when_main_is_fetched(self):
         with mock.patch.object(check_caller, "central_main", return_value=HEAD):
-            self.assertEqual(self.check(TEMPLATE, extra={".github/pipeline/build-list.json": BUILD}), [])
+            self.assertEqual(self.check(BOILERPLATE_PIPELINE, extra={".github/pipeline/build-list.json": BUILD}), [])
 
     def test_main_that_cannot_be_fetched_fails(self):
         with mock.patch.object(check_caller, "central_main", return_value=None):
-            self.assertFails(self.check(TEMPLATE), "could not fetch main")
+            self.assertFails(self.check(BOILERPLATE_PIPELINE), "could not fetch main")
 
     def test_central_main_returns_none_when_the_fetch_fails(self):
         with mock.patch.object(check_caller.subprocess, "run", return_value=mock.Mock(returncode=128, stdout="")) as run:
@@ -74,7 +74,7 @@ class CallerTests(unittest.TestCase):
 
     def test_wrong_case_owner_at_main_fails(self):
         with mock.patch.object(check_caller, "central_main", side_effect=AssertionError):
-            self.assertFails(self.check(TEMPLATE.replace("khairulrezz4/", "Khairulrezz4/")), "not pinned to a full 40-character SHA")
+            self.assertFails(self.check(BOILERPLATE_PIPELINE.replace("khairulrezz4/", "Khairulrezz4/")), "not pinned to a full 40-character SHA")
 
     def test_undeclared_input_fails(self):
         self.assertFails(self.check(CALLER.replace("      deploy-enabled: false", "      deploy-enabled: false\n      bogus: x")), "'bogus' is not declared")
@@ -122,12 +122,12 @@ class CallerTests(unittest.TestCase):
         with mock.patch.object(check_caller, "show", side_effect=working_tree):
             return self.check(extra={".github/workflows/cleanup_dso.yaml": cleanup, ".github/pipeline/build-list.json": BUILD})
 
-    def test_filled_cleanup_template_passes(self):
+    def test_filled_cleanup_boilerplate_passes(self):
         self.assertEqual(self.check_cleanup(), [])
 
-    def test_cleanup_template_at_main_passes_when_main_is_fetched(self):
+    def test_cleanup_boilerplate_at_main_passes_when_main_is_fetched(self):
         with mock.patch.object(check_caller, "central_main", return_value=HEAD):
-            self.assertEqual(self.check_cleanup(CLEANUP_TEMPLATE), [])
+            self.assertEqual(self.check_cleanup(CLEANUP_BOILERPLATE), [])
 
     def test_cleanup_at_another_ref_fails(self):
         self.assertFails(self.check_cleanup(CLEANUP.replace(HEAD, "develop")), "full commit SHA")
@@ -164,9 +164,9 @@ class CallerTests(unittest.TestCase):
         with mock.patch.object(check_caller, "central_main", return_value=HEAD):
             self.assertFails(self.check(extra=extra), "lint.yml: line 6")
 
-    def test_template_ref_with_a_comment_character_fails(self):
+    def test_boilerplate_ref_with_a_comment_character_fails(self):
         with mock.patch.object(check_caller, "central_main", side_effect=AssertionError):
-            self.assertFails(self.check(TEMPLATE.replace("@main", "@main#x")), "full commit SHA")
+            self.assertFails(self.check(BOILERPLATE_PIPELINE.replace("@main", "@main#x")), "full commit SHA")
 
     def test_missing_pipeline_json_fails(self):
         self.assertFails(self.check(pipeline=False), "build-list.json")
