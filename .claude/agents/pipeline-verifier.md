@@ -3,6 +3,7 @@ name: pipeline-verifier
 description: Use after pipeline-executor to check an applied pipeline change against its plan and the repository rules. Runs the checks and reports pass, fail, or blocked with evidence; never edits files.
 tools: Read, Grep, Glob, Bash
 model: claude-haiku-5-5
+effort: high
 maxTurns: 20
 ---
 

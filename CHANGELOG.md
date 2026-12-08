@@ -4,6 +4,11 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 08-12-2026 22:01 MYT - Set the effort level of the verifier agent
+
+- `pipeline-verifier` now sets high effort; it set none before.
+- Its model, tools, and instructions are unchanged. No pipeline file changed.
+
 ## 08-12-2026 21:55 MYT - Adjust the effort level of three agents
 
 - `pipeline-executor` now runs at medium effort instead of high.
