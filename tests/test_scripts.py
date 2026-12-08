@@ -268,9 +268,10 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(uses_references("a: &a\n  b: *a\n  uses: x/y@v1\n"), [(3, "x/y@v1", False)])
         self.assertEqual(len(uses_references(BOMB)), 1)
 
-    def test_central_main_is_rejected_outside_workflows_and_templates(self):
+    def test_central_main_is_rejected_outside_workflows_and_boilerplate(self):
         text = f"jobs:\n  j:\n    uses: {CENTRAL}/reusable-cleanup.yml@main\n"
-        for name in ("test/w.yml", "test/a/action.yml", ".github/actions/x/action.yml", "app/.github/workflows/x.yml"):
+        for name in ("test/w.yml", "test/a/action.yml", ".github/actions/x/action.yml", "app/.github/workflows/x.yml",
+                     ".github/templates/x.yml", ".github/templates/x/.github/workflows/x.yml"):
             with self.subTest(name):
                 self.assertRejected(text, name)
 
@@ -291,7 +292,7 @@ class ReferenceTests(unittest.TestCase):
 
     def test_central_workflows_at_main_accepted_without_lookup(self):
         for name in ("DEVSECOPS_WORKFLOW_MAIN", "reusable-container", "reusable-release", "reusable-cleanup"):
-            for folder in ("workflows", "templates"):
+            for folder in ("workflows", "boilerplate", "boilerplate/python/.github/workflows"):
                 with self.subTest(f"{name}:{folder}"):
                     self.run_validator(f"{CENTRAL_REPOSITORY}/.github/workflows/{name}.yml@main", folder).assert_not_called()
 
@@ -318,7 +319,7 @@ class ReferenceTests(unittest.TestCase):
             f"{workflows}/DEVSECOPS_WORKFLOW_MAIN.yml@REPLACE_WITH_RELEASE_SHA",
             f"{workflows}/reusable-cleanup.yml@REPLACE_WITH_RELEASE_SHA",
         ):
-            for folder in ("workflows", "templates"):
+            for folder in ("workflows", "boilerplate", "boilerplate/python/.github/workflows"):
                 with self.subTest(f"{target}:{folder}"), self.assertRaises(SystemExit):
                     self.run_validator(target, folder)
 

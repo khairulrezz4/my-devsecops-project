@@ -20,9 +20,9 @@ from validate_pipeline_references import CENTRAL_REPOSITORY, check_local, check_
 
 WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.y*ml"))
 ACTIONS = sorted((ROOT / ".github/actions").glob("*/action.yml"))
-TEMPLATE = ROOT / ".github/templates/pipeline_dso.yaml"
-CLEANUP_TEMPLATE = ROOT / ".github/templates/cleanup_dso.yaml"
-TEMPLATES = sorted((ROOT / ".github/templates").glob("*.yaml"))
+BOILERPLATE_PIPELINE = ROOT / ".github/boilerplate/node/.github/workflows/pipeline_dso.yaml"
+CLEANUP_BOILERPLATE = ROOT / ".github/boilerplate/cleanup_dso.yaml"
+BOILERPLATE_FILES = sorted((ROOT / ".github/boilerplate").rglob("*.y*ml"))
 ORCHESTRATOR = ROOT / ".github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml"
 GUIDE = ROOT / check_docs.GUIDE
 FORBIDDEN_SHELL = re.compile(r"\|\|\s*true\b|\beval\s|\|\s*(?:ba)?sh\b(?!a)")
@@ -64,25 +64,25 @@ def declared_inputs(path):
 
 class WorkflowPolicyTests(unittest.TestCase):
     def test_every_workflow_sets_read_only_default_permissions(self):
-        for path in WORKFLOWS + TEMPLATES:
+        for path in WORKFLOWS + BOILERPLATE_FILES:
             with self.subTest(path.name):
                 self.assertEqual(load(path).get("permissions"), {"contents": "read"})
                 self.assertNotIn("write-all", path.read_text(encoding="utf-8"))
 
     def test_no_pull_request_target_trigger(self):
-        for path in WORKFLOWS + TEMPLATES:
+        for path in WORKFLOWS + BOILERPLATE_FILES:
             with self.subTest(path.name):
                 self.assertNotIn("pull_request_target", triggers(load(path)))
 
     def test_triggered_workflows_set_concurrency(self):
-        for path in WORKFLOWS + TEMPLATES:
+        for path in WORKFLOWS + BOILERPLATE_FILES:
             document = load(path)
             if triggers(document) != {"workflow_call"}:
                 with self.subTest(path.name):
                     self.assertIn("concurrency", document)
 
     def test_jobs_have_name_and_timeout(self):
-        for path in WORKFLOWS + TEMPLATES:
+        for path in WORKFLOWS + BOILERPLATE_FILES:
             for name, job in load(path)["jobs"].items():
                 with self.subTest(f"{path.name}:{name}"):
                     self.assertIn("name", job)
@@ -90,7 +90,7 @@ class WorkflowPolicyTests(unittest.TestCase):
                         self.assertIn("timeout-minutes", job)
 
     def test_run_blocks_are_strict_and_take_values_from_env(self):
-        for path in WORKFLOWS + ACTIONS + TEMPLATES:
+        for path in WORKFLOWS + ACTIONS + BOILERPLATE_FILES:
             for owner, owner_steps in steps(load(path)):
                 for step in owner_steps:
                     script = step.get("run")
@@ -103,12 +103,12 @@ class WorkflowPolicyTests(unittest.TestCase):
                             self.assertIn("set -euo pipefail", script)
 
     def test_remote_references_are_pinned(self):
-        for path in WORKFLOWS + ACTIONS + TEMPLATES:
+        for path in WORKFLOWS + ACTIONS + BOILERPLATE_FILES:
             for number, target, _ in uses_references(path.read_text(encoding="utf-8")):
                 with self.subTest(f"{path.relative_to(ROOT)}:{number}"):
                     if target.startswith(("./", "$/")):
                         self.assertIsNone(check_local(str(ROOT / target.removeprefix("$/"))))
-                    elif path not in TEMPLATES:
+                    elif path not in BOILERPLATE_FILES:
                         self.assertIsNone(check_target(target))
 
     def test_steps_call_local_actions_by_root_path(self):
@@ -172,26 +172,33 @@ class GateDefaultTests(unittest.TestCase):
         self.assertIn('parser.add_argument("--threshold", type=float, default=7.0)', source)
 
 
-class TemplatePolicyTests(unittest.TestCase):
+class BoilerplatePolicyTests(unittest.TestCase):
     def setUp(self):
-        self.job = load(TEMPLATE)["jobs"]["devsecops"]
+        self.job = load(BOILERPLATE_PIPELINE)["jobs"]["devsecops"]
         self.inputs = load(ORCHESTRATOR)[True]["workflow_call"]["inputs"]
 
-    def test_templates_call_only_the_expected_central_references(self):
-        # @main is an accepted exception, so the template references are listed exactly.
+    def test_boilerplate_calls_only_the_expected_central_references(self):
+        # @main is an accepted exception, so the boilerplate references are listed exactly.
         workflows = f"{CENTRAL_REPOSITORY}/.github/workflows"
+        orchestrator = f"{workflows}/{ORCHESTRATOR.name}@main"
+        pipeline = ".github/workflows/pipeline_dso.yaml"
         expected = {
-            TEMPLATE.name: {"devsecops": f"{workflows}/{ORCHESTRATOR.name}@main"},
-            CLEANUP_TEMPLATE.name: {"cleanup": f"{workflows}/reusable-cleanup.yml@main"},
+            f"node/{pipeline}": {"devsecops": orchestrator},
+            f"python/{pipeline}": {"devsecops": orchestrator},
+            f"container/{pipeline}": {"devsecops": orchestrator},
+            CLEANUP_BOILERPLATE.name: {"cleanup": f"{workflows}/reusable-cleanup.yml@main"},
         }
-        found = {path.name: {name: job["uses"] for name, job in load(path)["jobs"].items()} for path in TEMPLATES}
+        found = {
+            path.relative_to(ROOT / ".github/boilerplate").as_posix(): {name: job["uses"] for name, job in load(path)["jobs"].items()}
+            for path in BOILERPLATE_FILES
+        }
         self.assertEqual(found, expected)
         self.assertIs(self.job["with"]["deploy-enabled"], False)
-        for path in TEMPLATES:
+        for path in BOILERPLATE_FILES:
             for job in load(path)["jobs"].values():
                 self.assertNotIn("steps", job)
 
-    def test_template_passes_only_declared_and_all_required_inputs(self):
+    def test_boilerplate_passes_only_declared_and_all_required_inputs(self):
         passed = set(self.job["with"])
         self.assertLessEqual(passed, set(self.inputs))
         self.assertLessEqual({n for n, s in self.inputs.items() if s.get("required")}, passed)
@@ -205,14 +212,14 @@ class TemplatePolicyTests(unittest.TestCase):
         self.assertEqual(dict(zip(columns, cells)), self.job["permissions"])
 
     def test_main_is_the_only_pull_request_branch_and_every_push_runs(self):
-        for path in (TEMPLATE, ROOT / ".github/workflows/ci.yml"):
+        for path in (BOILERPLATE_PIPELINE, ROOT / ".github/workflows/ci.yml"):
             with self.subTest(path.name):
                 on = load(path)[True]
                 self.assertEqual(on["pull_request"]["branches"], ["main"])
                 self.assertEqual(on["push"]["branches"], ["**"])
 
-    def test_template_runs_on_version_tags(self):
-        self.assertEqual(load(TEMPLATE)[True]["push"]["tags"], ["v*"])
+    def test_boilerplate_runs_on_version_tags(self):
+        self.assertEqual(load(BOILERPLATE_PIPELINE)[True]["push"]["tags"], ["v*"])
 
 
 class ActionContextTests(unittest.TestCase):
@@ -249,7 +256,7 @@ class GuidePolicyTests(unittest.TestCase):
 
 class PipelineShapeTests(unittest.TestCase):
     def test_no_job_name_names_a_language(self):
-        for path in WORKFLOWS:
+        for path in WORKFLOWS + BOILERPLATE_FILES:
             for job_id, job in load(path)["jobs"].items():
                 with self.subTest(f"{path.name}:{job_id}"):
                     self.assertIsNone(re.search("python|node", job["name"], re.IGNORECASE))
@@ -321,7 +328,7 @@ class RunCleanupPolicyTests(unittest.TestCase):
     CLEANUP_PERMISSIONS = {"actions": "write", "contents": "read"}
 
     def test_cleanup_job_is_the_only_one_with_actions_write_and_is_tightly_guarded(self):
-        for path in WORKFLOWS + TEMPLATES:
+        for path in WORKFLOWS + BOILERPLATE_FILES:
             document = load(path)
             granted = [document.get("permissions", {})] + [job.get("permissions", {}) for job in document["jobs"].values()]
             with self.subTest(path.name):
@@ -343,11 +350,11 @@ class RunCleanupPolicyTests(unittest.TestCase):
         self.assertFalse(job["concurrency"]["group"].startswith("dso-"))
         self.assertFalse(any("checkout" in str(step.get("uses", "")) for step in job["steps"]))
 
-    def test_pipeline_template_does_not_call_cleanup(self):
-        self.assertNotIn("reusable-cleanup", TEMPLATE.read_text(encoding="utf-8"))
+    def test_pipeline_boilerplate_does_not_call_cleanup(self):
+        self.assertNotIn("reusable-cleanup", BOILERPLATE_PIPELINE.read_text(encoding="utf-8"))
 
-    def test_cleanup_template_is_a_daily_schedule_with_manual_dry_run(self):
-        document = load(CLEANUP_TEMPLATE)
+    def test_cleanup_boilerplate_is_a_daily_schedule_with_manual_dry_run(self):
+        document = load(CLEANUP_BOILERPLATE)
         self.assertEqual(triggers(document), {"schedule", "workflow_dispatch"})
         self.assertEqual(document[True]["schedule"], [{"cron": "0 18 * * *"}])
         manual = document[True]["workflow_dispatch"]["inputs"]["dry-run"]
@@ -356,7 +363,7 @@ class RunCleanupPolicyTests(unittest.TestCase):
         reusable = load(ROOT / ".github/workflows/reusable-cleanup.yml")
         self.assertEqual(job["permissions"], reusable["jobs"]["cleanup"]["permissions"])
         self.assertLessEqual(set(job["with"]), set(reusable[True]["workflow_call"]["inputs"]))
-        self.assertEqual(job["with"]["workflow-file"], TEMPLATE.name)
+        self.assertEqual(job["with"]["workflow-file"], BOILERPLATE_PIPELINE.name)
         self.assertEqual(
             job["with"]["dry-run"],
             "${{ github.event_name == 'schedule' && 'false' || format('{0}', inputs['dry-run']) }}",

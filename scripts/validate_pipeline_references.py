@@ -3,7 +3,7 @@
 Every uses key is read from parsed YAML and must be pinned to a full SHA or a
 digest. The one exception is a job-level call of a reusable workflow of this
 repository at exactly @main, in the first document of a file under
-.github/workflows or .github/templates (guide section 8).
+.github/workflows or .github/boilerplate (guide section 8).
 Local actions that a checked file uses are checked too, wherever they are stored.
 """
 
@@ -27,7 +27,7 @@ CENTRAL_REPOSITORY = "khairulrezz4/my-devsecops-project"
 CENTRAL_MAIN_PATTERN = re.compile(re.escape(CENTRAL_REPOSITORY) + r"/\.github/workflows/[A-Za-z0-9_-]+\.yml@main")
 WORKFLOW_SUFFIXES = (".yml", ".yaml")
 ACTION_FILES = ("action.yml", "action.yaml")
-CENTRAL_MAIN_DIRECTORIES = {(".github", "workflows"), (".github", "templates")}
+CENTRAL_MAIN_DIRECTORIES = {(".github", "workflows"), (".github", "boilerplate")}
 
 
 def tracked_files(pattern: str) -> list[Path]:

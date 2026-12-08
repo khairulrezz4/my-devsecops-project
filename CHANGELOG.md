@@ -4,6 +4,22 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 08-12-2026 22:02 MYT - Add boilerplate for each language stack
+
+- Added `.github/boilerplate/node`, `python`, and `container`. Each holds the
+  caller workflow and both pipeline JSON files; copy its `.github` folder into
+  an application. Deployment is off in all three, and `container` runs no tests
+  or CodeQL until you turn them on.
+- `.github/templates/` became `.github/boilerplate/`, and `pipeline_dso.yaml`
+  moved into the `node` folder. Existing applications keep their own copy.
+- The `@main` exception moved with the folder and is not wider. An application
+  that keeps `@main` files in its own `.github/templates/` now fails the
+  reference check.
+- Added `tests/test_boilerplate.py`, extended the policy and reference tests to
+  nested folders, and updated guide sections 1, 2, 5, 7, 8, and 9.
+- No reusable workflow, gate, or permission changed. Human security review is
+  required before merge or deployment.
+
 ## 08-12-2026 22:01 MYT - Set the effort level of the verifier agent
 
 - `pipeline-verifier` now sets high effort; it set none before.

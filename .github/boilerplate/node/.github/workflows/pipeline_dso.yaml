@@ -1,0 +1,66 @@
+---
+# Boilerplate for a Node.js application. Copy the .github folder that holds this
+# file to the root of the application repository.
+# The application must supply package.json with build and test scripts, its
+# package-lock.json, and a build that writes to dist.
+#
+# The central workflow is called at @main, so a change merged there applies
+# to your next run. This is a recorded exception: read section 8 of the guide.
+# To control updates yourself, replace main with a reviewed full commit SHA.
+# Add a branch ruleset requiring pull requests to protected branches.
+# Before setting deploy-enabled: true, create the deploy-environment
+# GitHub environment with required reviewers and allowed branches. A
+# missing environment is created without protection.
+# To pick the environment from the git ref instead, set deploy-from-mapping:
+# true with an empty deploy-environment, and edit
+# .github/pipeline/deployment-targets.json. The default mapping deploys main
+# to staging and a v* tag on main to production. Create and protect both
+# environments first, and add a ruleset for v* tags.
+# From the central repository, run `python scripts/check_caller.py <app>`
+# until it passes.
+name: Application DevSecOps Pipeline
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dso-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  devsecops:
+    name: Run central DevSecOps workflow
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      pull-requests: read
+      security-events: write
+    uses: khairulrezz4/my-devsecops-project/.github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml@main
+    with:
+      runtime: node
+      runtime-version: '22'
+      install-command: npm ci
+      build-command: npm run build
+      test-command: npm test
+      artifact-path: dist
+      artifact-name: web-dist
+      codeql-languages: javascript-typescript
+      dependency-severity-threshold: high
+      deploy-enabled: false
+      deploy-environment: ''
+      deploy-script: ''
+      deploy-branches: refs/heads/main

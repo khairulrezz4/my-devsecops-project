@@ -11,9 +11,11 @@ action is for, which workflows use it, what it needs, and what it produces.
 
 | File | Role | Called by |
 | --- | --- | --- |
-| `.github/templates/pipeline_dso.yaml` | Caller template, copied into an application repository | Application events |
-| `.github/templates/cleanup_dso.yaml` | Optional caller template for the daily run cleanup, copied into an application repository | Schedule, manual start |
-| `.github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml` | Orchestrator (`workflow_call`) | Caller template, `ci.yml` |
+| `.github/boilerplate/node/` | Boilerplate for a Node.js application: caller workflow and both pipeline JSON files, copied into an application repository | Application events |
+| `.github/boilerplate/python/` | Boilerplate for a Python application, same files | Application events |
+| `.github/boilerplate/container/` | Boilerplate for an image-only application, same files | Application events |
+| `.github/boilerplate/cleanup_dso.yaml` | Optional caller boilerplate for the daily run cleanup, copied into an application repository | Schedule, manual start |
+| `.github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml` | Orchestrator (`workflow_call`) | Caller boilerplate, `ci.yml` |
 | `.github/workflows/reusable-ci.yml` | Build, test, package | Orchestrator job `ci` |
 | `.github/workflows/reusable-security.yml` | Secret scan, CodeQL, dependency scan, severity gates | Orchestrator job `security` |
 | `.github/workflows/reusable-cd.yml` | Verify package and deploy | Orchestrator job `cd` |
@@ -56,10 +58,11 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `tests/fixtures/osv-results.json` | Synthetic OSV-Scanner results for the dependency gate tests | `tests/test_scripts.py` |
 | `tests/test_check_docs.py` | Tests for the document check, including this repository's documents | `ci.yml` job `scripts` |
 | `tests/test_check_caller.py` | Tests for the caller check | `ci.yml` job `scripts` |
+| `tests/test_boilerplate.py` | Tests that the boilerplate stacks pass the caller check and do not drift or weaken | `ci.yml` job `scripts` |
 | `tests/test_deploy_guard.py` | Tests for the mapping resolver and the deploy guard's real shell steps | `ci.yml` job `scripts` |
 | `tests/test_cleanup_runs.py` | Tests for the run cleanup script, with `gh` replaced by a fake | `ci.yml` job `scripts` |
 | `tests/test_job_summary.py` | Tests for the job list of the gate, with `gh` replaced by a fake | `ci.yml` job `scripts` |
-| `tests/test_policy.py` | Workflow, template, script, and guide rules formerly kept as agent prose | `ci.yml` job `scripts` |
+| `tests/test_policy.py` | Workflow, boilerplate, script, and guide rules formerly kept as agent prose | `ci.yml` job `scripts` |
 | `tests/requirements.txt` | Hash-pinned PyYAML for the policy tests | `ci.yml` job `scripts` |
 | `POC/python/` | Sample application used by the self-test; its `Dockerfile` only tests the image job | `ci.yml` job `pipeline` |
 | `.github/dependabot.yml` | Weekly action updates, 7-day cooldown | Dependabot |
@@ -90,7 +93,7 @@ flowchart TD
 
 ### Deploy decision
 
-Triggers are those in the caller template: push, pull request, manual dispatch,
+Triggers are those in the caller boilerplate: push, pull request, manual dispatch,
 and a weekly schedule. `main` is the only long-lived branch. Pull requests
 target it, and every branch push runs the checks.
 
@@ -183,7 +186,7 @@ job builds and scans an image but never pushes it.
 `reusable-cleanup.yml` is called by its own optional workflow,
 `cleanup_dso.yaml`, on a daily schedule or a manual start. It runs separately
 from the pipeline, whether or not the pipeline passed. It is the only workflow
-with `actions: write`, and the pipeline caller template does not call it.
+with `actions: write`, and the pipeline caller boilerplate does not call it.
 
 ## 3. Input mapping
 
@@ -335,7 +338,7 @@ The application repository's own workflows are checked too. Any floating
 reference fails the run, with one exception (section 8): a reusable workflow of
 this repository (`.github/workflows/<name>.yml`) at exactly `@main`, called by a
 job (`jobs.<id>.uses`) in the first YAML document of a file under
-`.github/workflows/` or `.github/templates/`, never by a step, from a later
+`.github/workflows/` or `.github/boilerplate/`, never by a step, from a later
 document, or from another file. Composite actions, other repositories, and
 other refs need a full SHA. This repository's own workflows may not use
 `@main`; `tests/test_policy.py` checks this.
@@ -536,9 +539,17 @@ the Security tab remains the restricted view.
 
 ## 7. Onboard an application
 
-1. Copy `.github/templates/pipeline_dso.yaml` to the application's
-   `.github/workflows/`.
-2. Copy both files from `.github/pipeline/`.
+1. Choose `node`, `python`, or `container`, and copy
+   `.github/boilerplate/<stack>/.github` to the root of the application. If
+   the application already has a `.github` folder, add the three files to it
+   and do not overwrite others. Commit them with LF line endings.
+2. Supply the files the stack needs, in the repository root:
+
+   | Stack | The application must have |
+   | --- | --- |
+   | `node` | `package.json` with `build` and `test` scripts, `package-lock.json` (needed by `npm ci`), and a build that writes to `dist` |
+   | `python` | `pyproject.toml`; `requirements.txt` with exact versions and hashes for every package, including `build`, the build backend (for example `setuptools`), and their dependencies; at least one `test*.py` that `unittest` finds from the root; no `build.py` in the root, because it would hide the `build` package |
+   | `container` | A tracked `Dockerfile` that is not a symlink and builds everything it needs from the checkout. Pin base images to a digest, and add a `.dockerignore` that excludes `.git`. The pipeline does not check either |
 3. Keep `@main` to get central changes on the next run, or replace `main` with
    a reviewed full commit SHA. Read the exception in section 8 first.
 4. Set the inputs in section 3. To pick the environment from the git ref, set
@@ -561,9 +572,9 @@ the Security tab remains the restricted view.
    For releases, add `tags` to the caller's `push` trigger and gate the job on
    `startsWith(github.ref, 'refs/tags/')`. A package pushed for the first time
    is private; make it public in the package settings if users pull it. The
-   caller template already triggers on `v*` tags.
+   caller boilerplate already triggers on `v*` tags.
    To delete old runs of feature branches, copy
-   `.github/templates/cleanup_dso.yaml` to the application's
+   `.github/boilerplate/cleanup_dso.yaml` to the application's
    `.github/workflows/`, keep `@main` or replace it with a reviewed full commit
    SHA, and set `workflow-file` to the pipeline's file name. Run
    `python scripts/check_caller.py <app>` until it passes, then merge. Before
@@ -604,7 +615,7 @@ no longer exist.
 - A tag run builds the package again, so `production` does not get the exact
   package that was tested in `staging`.
 - `ci.yml` does not exercise deployment.
-- The weekly schedule in the caller template runs every check but never
+- The weekly schedule in the caller boilerplate runs every check but never
   deploys.
 - Direct pushes are blocked only by repository rulesets.
 - `codeql-sarif`, `ghas-report`, and `image-scan-results` are fixed artifact
@@ -640,7 +651,7 @@ no longer exist.
 - `actions: write` also allows cancelling and re-running runs. It exists only
   on the cleanup job and its caller job.
 - Cleanup cannot tell the runs of a deleted tag that does not start with `v`
-  from the runs of a deleted branch, so it deletes them. The caller template
+  from the runs of a deleted branch, so it deletes them. The caller boilerplate
   starts tag runs only for `v*`.
 - A formerly protected branch that is deleted and is not a reserved name is
   treated as a deleted feature branch.
@@ -661,14 +672,22 @@ no longer exist.
   listed, but the gate does not require it, so its failure does not fail the
   gate. The list reads the API, which can show a finished job as still running
   for a few seconds.
+- The boilerplate is checked as files only. `ci.yml` does not run an
+  application made from it, and `scripts/check_caller.py` does not check the
+  files the application must supply.
+- The `container` boilerplate runs no tests and no CodeQL. Secret, dependency,
+  and image scans still run. Set `test-command` and `codeql-languages` when the
+  repository holds source code.
+- The `container` boilerplate cannot deploy as it is: deployment needs an
+  `artifact-path`.
 
 ### Exception: callers may use @main
 
 | Field | Value |
 | --- | --- |
 | Owner | `khairulrezz4` |
-| Review by | 07-03-2027 (DD-MM-YYYY): renew it, or return the templates to a SHA |
-| Scope | All reusable workflows of this repository, called by applications' jobs, in the first YAML document of files under `.github/workflows/` or `.github/templates/`, at exactly `@main`. Not steps, composite actions, other repositories, or this repository's own workflows |
+| Review by | 07-03-2027 (DD-MM-YYYY): renew it, or return the boilerplate to a SHA |
+| Scope | All reusable workflows of this repository, called by applications' jobs, in the first YAML document of files under `.github/workflows/` or `.github/boilerplate/`, at exactly `@main`. Not steps, composite actions, other repositories, or this repository's own workflows |
 | Risk | A bad or malicious merge to `main` reaches every `@main` caller on its next run, with the permissions that caller job grants. For cleanup callers, a bad merge can change which runs the next scheduled run deletes, and deletion is permanent |
 | Compensating control | Verified 08-12-2026: the ruleset for `main` requires a pull request and `Pipeline Gate`, with no bypass actors, but requires 0 approving reviews, so CI is the only enforced check. Callers can pin a SHA at any time |
 
@@ -684,7 +703,7 @@ OIDC claim `job_workflow_ref` sees `@refs/heads/main` for these callers.
 2. When adding an input, declare it in the reusable workflow **and** the
    orchestrator, pass it through, and update section 3.
 3. When a job needs a new permission, grant it on the job, the orchestrator
-   call, the caller template, and `ci.yml`. Update section 4.
+   call, the caller boilerplate, and `ci.yml`. Update section 4.
 4. Update this guide and `CHANGELOG.md` in the same change.
 5. Run `python -m unittest discover -s tests -v`. `tests/test_policy.py`
    fails when sections 3 and 4 drift from the workflows, and on unpinned
