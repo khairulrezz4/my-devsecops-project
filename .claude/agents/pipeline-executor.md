@@ -3,7 +3,7 @@ name: pipeline-executor
 description: Use after the user approves a pipeline-planner plan. Applies that plan exactly, adds the CHANGELOG entry, and runs the tests; never commits, pushes, or goes beyond the plan. Pass it the full plan, the user's approval, and whether this is the first or a fix round.
 tools: Read, Edit, Write, Grep, Glob, Bash
 model: claude-sonnet-5-5
-effort: high
+effort: medium
 maxTurns: 50
 ---
 

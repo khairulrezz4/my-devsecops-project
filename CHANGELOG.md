@@ -4,6 +4,13 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 08-12-2026 21:55 MYT - Adjust the effort level of three agents
+
+- `pipeline-executor` now runs at medium effort instead of high.
+- `write-commit-agent` and `write-pr-agent` now set high effort; they set none
+  before.
+- Models, tools, and instructions are unchanged. No pipeline file changed.
+
 ## 08-12-2026 21:39 MYT - Close three gaps in the pinned-reference check
 
 - Files with non-ASCII or other unusual names were skipped by the reference
