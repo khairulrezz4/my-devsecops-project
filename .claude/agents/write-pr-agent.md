@@ -3,6 +3,7 @@ name: write-pr-agent
 description: Use to write a pull request title and description for the current branch. Drafts the text only; never opens or edits a pull request.
 tools: Read, Grep, Glob, Bash
 model: haiku
+effort: high
 ---
 
 # write-pr-agent
