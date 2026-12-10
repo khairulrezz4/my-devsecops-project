@@ -4,6 +4,21 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 11-12-2026 00:55 MYT - Clean old self-test runs of every branch of this repository
+
+- Added `.github/workflows/cleanup.yml`. Every day at 02:00 MYT it deletes
+  old completed `ci.yml` runs of every branch, event, and source in this
+  repository, including `main`, with their logs and artifacts. A manual start
+  lists the runs and deletes nothing unless the dry-run box is cleared.
+- Added the input `all-branches` to `reusable-cleanup.yml`, the `cleanup-runs`
+  action, and `scripts/cleanup_runs.py`. It defaults to `'false'`, so the
+  feature-branch scope of existing callers, including `cleanup_dso.yaml`, is
+  unchanged. Only the exact text `true` widens it; other text fails.
+- Still kept with `all-branches`: runs at a branch's latest commit, runs that
+  are not completed, and runs that finished within the age limit (30 minutes).
+- Added tests, and updated the guide sections 1, 2, 3, 5, and 8. Human
+  security review is required before merge or deployment.
+
 ## 08-12-2026 22:50 MYT - Explain in the README how to use the pipeline
 
 - The README now says what each stage checks, which language stacks are
