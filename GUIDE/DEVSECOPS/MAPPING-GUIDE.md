@@ -21,7 +21,8 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `.github/workflows/reusable-cd.yml` | Verify package and deploy | Orchestrator job `cd` |
 | `.github/workflows/reusable-container.yml` | Build, scan, and push a container image to GHCR | Application caller job, optional |
 | `.github/workflows/reusable-release.yml` | Verify package and publish it as a GitHub release asset | Application caller job, optional |
-| `.github/workflows/reusable-cleanup.yml` | Permanently delete old completed runs of all feature branches | `cleanup_dso.yaml`, optional |
+| `.github/workflows/reusable-cleanup.yml` | Permanently delete old completed runs of feature branches, or of every branch, event, and source when `all-branches` is `true` | `cleanup_dso.yaml`, optional; `cleanup.yml` |
+| `.github/workflows/cleanup.yml` | Daily cleanup of this repository's old `ci.yml` runs on every branch, including `main` | Schedule, manual start |
 | `.github/workflows/ci.yml` | Self-test of this repository; job `gate` (`Pipeline Gate`) is the one check to require for merging; pull requests also need a `CHANGELOG.md` entry | Push, pull request, manual |
 | `.github/actions/validate-pipeline/action.yml` | Composite: Configuration, YAML lint, JSON and pinned reference checks | Job `initialization` |
 | `.github/actions/validate-pipeline/yamllint.yml` | Central yamllint rules | `validate-pipeline` |
@@ -144,6 +145,7 @@ flowchart TD
     subgraph SELF["This repository self-test"]
         SELFTEST["ci.yml<br/>job: pipeline"]
         UNIT["ci.yml<br/>job: scripts"]
+        SELFCLEAN["cleanup.yml<br/>job: cleanup"]
     end
     CALLER -->|"uses @main or a 40-character SHA"| MAIN["DEVSECOPS_WORKFLOW_MAIN.yml"]
     SELFTEST -->|"uses ./ path"| MAIN
@@ -160,6 +162,7 @@ flowchart TD
     CALLER -->|"optional job, needs: devsecops"| CONT["reusable-container.yml"]
     CALLER -->|"optional job, needs: devsecops"| REL["reusable-release.yml"]
     CLEANCALL -->|"daily or manual"| CLEAN["reusable-cleanup.yml"]
+    SELFCLEAN -->|"daily or manual, uses ./ path"| CLEAN
 ```
 
 Arrows are `needs:`. `cd` also needs the `deploy-allowed` output of
@@ -183,10 +186,13 @@ every check passes. They sit outside the orchestrator so that only callers who
 publish grant `packages: write` or `contents: write`. The orchestrator's `image`
 job builds and scans an image but never pushes it.
 
-`reusable-cleanup.yml` is called by its own optional workflow,
-`cleanup_dso.yaml`, on a daily schedule or a manual start. It runs separately
-from the pipeline, whether or not the pipeline passed. It is the only workflow
-with `actions: write`, and the pipeline caller boilerplate does not call it.
+`reusable-cleanup.yml` is called by its own workflows: the optional
+`cleanup_dso.yaml` in an application, and `cleanup.yml` in this repository,
+which cleans the runs of `ci.yml`. Both run on a daily schedule or a manual
+start. They run separately from the pipeline, whether or not the pipeline
+passed. Their `cleanup` job is the only job with `actions: write`, and the
+pipeline caller boilerplate does not call it. `cleanup.yml` sets `all-branches` to `'true'`;
+`cleanup_dso.yaml` does not.
 
 ## 3. Input mapping
 
@@ -255,6 +261,7 @@ environment chosen by the mapping.
 | `older-than-minutes` | number | no | `30` | Delete runs that last finished more than this many minutes ago; a whole number from 1 to 43200 |
 | `workflow-file` | string | no | `pipeline_dso.yaml` | File name, inside `.github/workflows`, of the workflow whose runs are cleaned |
 | `dry-run` | string | no | `'true'` | Only the exact text `false` deletes; `true` lists the runs; any other text fails |
+| `all-branches` | string | no | `'false'` | Only the exact text `true` deletes old completed runs of every branch, event, and source, except runs at a branch's latest commit; `false` keeps the feature-branch scope; any other text fails |
 
 ## 4. Permissions
 
@@ -463,9 +470,11 @@ after earlier runs may already be gone.
    `actions: write`.
 2. Dry run: the `dry-run` input is a string. Only the exact text `false`
    deletes. `true` only lists the runs, and any other text, such as `False`,
-   `no`, or `0`, stops the job before any `gh` call. In `cleanup_dso.yaml` a
+   `no`, or `0`, stops the job before any `gh` call. In `cleanup_dso.yaml` and `cleanup.yml` a
    schedule passes `false`, and a manual start passes its checkbox, which is
    on by default. A caller that does not pass `dry-run` only lists.
+   The `all-branches` input is validated the same way: only the exact text `true`
+   or `false` is accepted, and any other text stops the job before any `gh` call.
 3. Reading order: the repository and the workflow named by `workflow-file`
    (its path must be `.github/workflows/<file>`), then the runs of that
    workflow, then the branch list twice and the tag list twice, then each
@@ -478,9 +487,9 @@ after earlier runs may already be gone.
    | --- | --- |
    | Workflow | It belongs to the workflow named by `workflow-file` |
    | State | `status` is `completed` and `updated_at` is more than `older-than-minutes` ago; exactly that age is kept |
-   | Event | `push`, `pull_request`, or `workflow_dispatch`; other events, such as `release` and `merge_group`, are kept |
-   | Repository | `head_repository.full_name` is this repository; a fork or a null repository is kept |
-   | Name | `head_branch` is not null, the default branch, a protected branch, an existing tag, or a reserved name |
+   | Event | Unless `all-branches` is `true`: `push`, `pull_request`, or `workflow_dispatch`; other events, such as `release` and `merge_group`, are kept |
+   | Repository | Unless `all-branches` is `true`: `head_repository.full_name` is this repository; a fork or a null repository is kept |
+   | Name | Unless `all-branches` is `true`: `head_branch` is not null, the default branch, a protected branch, an existing tag, or a reserved name |
    | Commit | `head_sha` is not the latest commit of any existing branch |
 
 5. Reserved names are always kept, whatever the letter case: `main`, `master`,
@@ -649,14 +658,14 @@ no longer exist.
   runs.
 - Do not use cleanup where an unprotected branch deploys.
 - `actions: write` also allows cancelling and re-running runs. It exists only
-  on the cleanup job and its caller job.
+  on the cleanup job and its caller jobs.
 - Cleanup cannot tell the runs of a deleted tag that does not start with `v`
   from the runs of a deleted branch, so it deletes them. The caller boilerplate
   starts tag runs only for `v*`.
 - A formerly protected branch that is deleted and is not a reserved name is
   treated as a deleted feature branch.
-- A branch with a reserved name or the name of an existing tag is never
-  cleaned, and fork runs are never cleaned.
+- Unless `all-branches` is `true`, a branch with a reserved name or the name of
+  an existing tag is never cleaned, and fork runs are never cleaned.
 - A branch created at, or moved back to, an old commit while the job runs can
   lose that commit's old runs. The push starts a new run.
 - One call deletes at most 200 runs, and all calls in a repository share the
@@ -667,7 +676,15 @@ no longer exist.
   with no activity for 60 days.
 - One run that GitHub refuses to delete fails the job every day until someone
   handles it.
-- `ci.yml` does not exercise `reusable-cleanup.yml`.
+- `ci.yml` does not exercise `reusable-cleanup.yml`. `cleanup.yml` runs it
+  with `all-branches` against this repository's `ci.yml` runs, only on its
+  schedule or a manual start, so the Gitleaks or Trivy result of any run not at
+  a branch's latest commit, including on `main` and from forks, can be gone the
+  next day.
+- With `all-branches`, old runs of the default branch, protected branches, tags,
+  forks, and other events lose their logs and artifacts, including scan,
+  deployment, and release evidence. Set it only where that history is not
+  needed.
 - The job list of `Pipeline Gate` is information only. `Changelog updated` is
   listed, but the gate does not require it, so its failure does not fail the
   gate. The list reads the API, which can show a finished job as still running

@@ -20,6 +20,12 @@ on:
         required: false
         type: string
         default: 'true'
+      # A string, like dry-run: a mistyped value fails instead of silently choosing a scope.
+      all-branches:
+        description: Exactly true deletes old completed runs of every branch, event, and source, except runs at a branch's latest commit; exactly false keeps today's feature-branch scope; anything else fails
+        required: false
+        type: string
+        default: 'false'
 
 permissions:
   contents: read
@@ -54,3 +60,4 @@ jobs:
           workflow-file: ${{ inputs['workflow-file'] }}
           older-than-minutes: ${{ inputs['older-than-minutes'] }}
           dry-run: ${{ inputs['dry-run'] }}
+          all-branches: ${{ inputs['all-branches'] }}
