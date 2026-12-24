@@ -4,6 +4,25 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 11-12-2026 01:18 MYT - Make the pipeline agents check more and trust less
+
+- `pipeline-verifier` now runs on `claude-sonnet-5-5` instead of
+  `claude-haiku-5-5`, because its checks for weakened gates and compatibility
+  are judgment calls on the diff.
+- Check 8 of `pipeline-verifier` runs `scripts/gate_weakening.py` from the
+  canonical cache `~/.claude/cache/canonical/`, not from the working tree. A
+  missing copy is `blocked`. A change to either guard script, its tests, or
+  `.claude/` is `blocked` unless the plan names it. Both scripts and their
+  tests are now in this repository.
+- `pipeline-executor` runs `scripts/executor_bash_guard.py` from the same cache
+  before each shell command. It is unchanged otherwise, and a missing copy
+  blocks every command.
+- All three agents read `guardrails.md` and
+  `.github/copilot-instructions.md` first.
+- For a bug fix, `pipeline-planner` now starts with a test that fails on the
+  current code. For a refactor, it first pins the current behaviour with a
+  test.
+
 ## 11-12-2026 00:55 MYT - Clean old self-test runs of every branch of this repository
 
 - Added `.github/workflows/cleanup.yml`. Every day at 02:00 MYT it deletes

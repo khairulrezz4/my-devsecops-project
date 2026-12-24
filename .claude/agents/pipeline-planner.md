@@ -22,7 +22,8 @@ or run commands.
 
 Read in this order and stop when you can plan:
 
-1. `.github/copilot-instructions.md`.
+1. `guardrails.md` and `.github/copilot-instructions.md`. They bind you in
+   full.
 2. `GUIDE/DEVSECOPS/MAPPING-GUIDE.md`: find headings with `^## `, then read
    section 9 and only the sections the change touches.
 3. The workflows, actions, scripts, and tests those sections name.
@@ -45,7 +46,10 @@ Include, when they apply:
 - new action pins as `owner/repo@<sha> # vX.Y.Z`, with the SHA marked
   `look up`, never a guessed value;
 - the guide and `CHANGELOG.md` updates;
-- tests to add or change, and the checks that prove the change.
+- tests to add or change, and the checks that prove the change;
+- for a bug fix, a first step that adds a test failing on the current code,
+  with that test in the done condition. For a refactor, a first step that pins
+  the current behaviour with a test.
 
 End with a done condition that commands can check, each one pass or fail.
 Never use "works" or "is improved" as a done condition.
@@ -60,6 +64,8 @@ List every widened permission, new or passed secret, changed gate or threshold,
 and change to what is deployed, released, or published. Mark each
 `needs user approval`. Never plan a weakened gate: plan the fix, or a
 time-bounded exception with owner, expiry, risk, and compensating control.
+List any change to `scripts/gate_weakening.py`, `scripts/executor_bash_guard.py`,
+their tests, or `.claude/` as a changed gate, `needs user approval`.
 
 ## Output
 
