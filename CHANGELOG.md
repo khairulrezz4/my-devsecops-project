@@ -4,6 +4,29 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 24-12-2026 19:47 MYT - Upgrade the models of the pipeline agents
+
+- `pipeline-planner` now runs on `claude-opus-5-6` instead of
+  `claude-opus-5-5`. Its effort stays `medium`.
+- `pipeline-executor` now runs on `claude-sonnet-5-6` instead of
+  `claude-sonnet-5-5`. Its effort stays `medium`.
+- `pipeline-verifier` now runs on `claude-opus-5-6` with effort `low`, instead
+  of `claude-sonnet-5-5` with effort `high`.
+
+## 24-12-2026 19:45 MYT - Write the pipeline agents in simpler English
+
+- `pipeline-planner`, `pipeline-executor`, and `pipeline-verifier` now use
+  short sentences in the style of ASD-STE100 Simplified Technical English. No
+  existing rule was removed.
+- Added rules from Andrej Karpathy's guidelines. The planner states its
+  assumptions and plans the smallest change. The executor makes only the
+  changes that the plan needs, and reports other problems without changing
+  them.
+- Check 1 of `pipeline-verifier` now also checks each changed line. The line
+  must come from a plan step or a verifier finding, or remove code that the
+  change made unused.
+- Human security review is required before merge.
+
 ## 11-12-2026 01:18 MYT - Make the pipeline agents check more and trust less
 
 - `pipeline-verifier` now runs on `claude-sonnet-5-5` instead of
