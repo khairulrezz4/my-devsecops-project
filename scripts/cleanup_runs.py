@@ -2,6 +2,7 @@
 
 Usage: python scripts/cleanup_runs.py --repository OWNER/NAME
        --workflow-file FILE.yaml --older-than-minutes N --dry-run true|false
+       [--all-branches true|false]
 
 Needs the GitHub CLI and a token in GH_TOKEN with actions: write and
 contents: read. A run is deleted only when it belongs to the workflow in
@@ -17,6 +18,12 @@ malformed response, or a refused deletion there stops the job after earlier runs
 may already be gone. At most 200 runs are deleted per call, oldest first.
 --dry-run true only lists them; only the exact text false deletes. Deletion
 removes the logs and artifacts of the run and cannot be undone.
+--all-branches true deletes every old completed run of the workflow, whatever
+its branch, event, or source repository, including the default branch,
+protected branches, tags, reserved names, forks, and runs with no branch; only
+runs at a branch's latest commit, runs that are not completed, and runs within
+the age limit are kept. Only the exact text true turns it on; the default is
+false.
 """
 
 from __future__ import annotations
@@ -47,7 +54,7 @@ class Candidate(NamedTuple):
 
     finished: datetime
     run_id: int
-    branch: str
+    branch: str | None
 
 
 class Branch(NamedTuple):
@@ -154,6 +161,7 @@ def select(
     tips: set[str],
     now: datetime,
     max_age: timedelta,
+    all_branches: bool = False,
 ) -> list[Candidate]:
     """Return the runs to delete, oldest first, without a cap. Stops on any malformed run."""
     doomed: list[Candidate] = []
@@ -173,16 +181,15 @@ def select(
         if run["status"] != "completed":
             continue
         finished = finished_at(run)
-        if (
+        in_scope = (
             run["event"] in EVENTS
             and head_repository is not None
             and head_repository["full_name"] == repository
             and branch is not None
             and branch not in kept_names
             and not RESERVED.fullmatch(branch)
-            and run["head_sha"] not in tips
-            and now - finished > max_age
-        ):
+        )
+        if (all_branches or in_scope) and run["head_sha"] not in tips and now - finished > max_age:
             doomed.append(Candidate(finished, run["id"], branch))
     return sorted(doomed)
 
@@ -201,6 +208,7 @@ def main(argv: list[str], now: datetime | None = None) -> int:
     parser.add_argument("--workflow-file", required=True)
     parser.add_argument("--older-than-minutes", required=True)
     parser.add_argument("--dry-run", required=True, choices=("true", "false"))
+    parser.add_argument("--all-branches", default="false", choices=("true", "false"))
     args = parser.parse_args(argv)
     if not REPOSITORY.fullmatch(args.repository) or not WORKFLOW_FILE.fullmatch(args.workflow_file):
         raise SystemExit("::error::invalid --repository or --workflow-file")
@@ -224,7 +232,8 @@ def main(argv: list[str], now: datetime | None = None) -> int:
         raise SystemExit("::error::the branch list is empty or lacks the default branch")
     kept_names = {default_branch} | {b.name for b in branches if b.protected} | {tag["name"] for tag in tags}
     tips = {branch.sha for branch in branches}
-    candidates = select(runs, workflow_id, args.repository, kept_names, tips, now, max_age)
+    all_branches = args.all_branches == "true"
+    candidates = select(runs, workflow_id, args.repository, kept_names, tips, now, max_age, all_branches)
 
     # The single-branch endpoint is the one that reports ruleset protection.
     for name in sorted({c.branch for c in candidates} & {branch.name for branch in branches}):
@@ -234,7 +243,7 @@ def main(argv: list[str], now: datetime | None = None) -> int:
         tips.add(found.sha)
         if found.protected:
             kept_names.add(name)
-    eligible = select(runs, workflow_id, args.repository, kept_names, tips, now, max_age)
+    eligible = select(runs, workflow_id, args.repository, kept_names, tips, now, max_age, all_branches)
 
     chosen = eligible[:MAX_DELETIONS]
     done = 0

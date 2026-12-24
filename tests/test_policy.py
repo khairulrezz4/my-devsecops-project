@@ -22,6 +22,7 @@ WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.y*ml"))
 ACTIONS = sorted((ROOT / ".github/actions").glob("*/action.yml"))
 BOILERPLATE_PIPELINE = ROOT / ".github/boilerplate/node/.github/workflows/pipeline_dso.yaml"
 CLEANUP_BOILERPLATE = ROOT / ".github/boilerplate/cleanup_dso.yaml"
+CLEANUP_CALLER = ROOT / ".github/workflows/cleanup.yml"
 BOILERPLATE_FILES = sorted((ROOT / ".github/boilerplate").rglob("*.y*ml"))
 ORCHESTRATOR = ROOT / ".github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml"
 GUIDE = ROOT / check_docs.GUIDE
@@ -144,6 +145,7 @@ class GateDefaultTests(unittest.TestCase):
             "older-than-minutes": 30,
             "workflow-file": "pipeline_dso.yaml",
             "dry-run": "true",
+            "all-branches": "false",
         },
     }
 
@@ -334,7 +336,7 @@ class RunCleanupPolicyTests(unittest.TestCase):
             with self.subTest(path.name):
                 self.assertEqual(
                     any(p.get("actions") == "write" for p in granted),
-                    path.name in ("reusable-cleanup.yml", "cleanup_dso.yaml"),
+                    path.name in ("reusable-cleanup.yml", "cleanup_dso.yaml", "cleanup.yml"),
                 )
         document = load(ROOT / ".github/workflows/reusable-cleanup.yml")
         job = document["jobs"]["cleanup"]
@@ -346,6 +348,8 @@ class RunCleanupPolicyTests(unittest.TestCase):
         )
         self.assertEqual(document[True]["workflow_call"]["inputs"]["dry-run"]["type"], "string")
         self.assertEqual(job["steps"][-1]["with"]["dry-run"], "${{ inputs['dry-run'] }}")
+        self.assertEqual(document[True]["workflow_call"]["inputs"]["all-branches"]["type"], "string")
+        self.assertEqual(job["steps"][-1]["with"]["all-branches"], "${{ inputs['all-branches'] }}")
         self.assertFalse(job["concurrency"]["cancel-in-progress"])
         self.assertFalse(job["concurrency"]["group"].startswith("dso-"))
         self.assertFalse(any("checkout" in str(step.get("uses", "")) for step in job["steps"]))
@@ -354,20 +358,30 @@ class RunCleanupPolicyTests(unittest.TestCase):
         self.assertNotIn("reusable-cleanup", BOILERPLATE_PIPELINE.read_text(encoding="utf-8"))
 
     def test_cleanup_boilerplate_is_a_daily_schedule_with_manual_dry_run(self):
-        document = load(CLEANUP_BOILERPLATE)
-        self.assertEqual(triggers(document), {"schedule", "workflow_dispatch"})
-        self.assertEqual(document[True]["schedule"], [{"cron": "0 18 * * *"}])
-        manual = document[True]["workflow_dispatch"]["inputs"]["dry-run"]
-        self.assertEqual((manual["type"], manual["default"]), ("boolean", True))
-        job = document["jobs"]["cleanup"]
         reusable = load(ROOT / ".github/workflows/reusable-cleanup.yml")
-        self.assertEqual(job["permissions"], reusable["jobs"]["cleanup"]["permissions"])
-        self.assertLessEqual(set(job["with"]), set(reusable[True]["workflow_call"]["inputs"]))
-        self.assertEqual(job["with"]["workflow-file"], BOILERPLATE_PIPELINE.name)
-        self.assertEqual(
-            job["with"]["dry-run"],
-            "${{ github.event_name == 'schedule' && 'false' || format('{0}', inputs['dry-run']) }}",
-        )
+        callers = {
+            CLEANUP_BOILERPLATE: (f"{CENTRAL_REPOSITORY}/.github/workflows/reusable-cleanup.yml@main", BOILERPLATE_PIPELINE.name, None),
+            CLEANUP_CALLER: ("./.github/workflows/reusable-cleanup.yml", "ci.yml", "true"),
+        }
+        for path, (uses, workflow_file, all_branches) in callers.items():
+            with self.subTest(path.name):
+                document = load(path)
+                self.assertEqual(triggers(document), {"schedule", "workflow_dispatch"})
+                self.assertEqual(document[True]["schedule"], [{"cron": "0 18 * * *"}])
+                manual = document[True]["workflow_dispatch"]["inputs"]["dry-run"]
+                self.assertEqual((manual["type"], manual["default"]), ("boolean", True))
+                self.assertFalse(document["concurrency"]["cancel-in-progress"])
+                self.assertFalse(document["concurrency"]["group"].startswith("cleanup-"))
+                job = document["jobs"]["cleanup"]
+                self.assertEqual(job["uses"], uses)
+                self.assertEqual(job["permissions"], reusable["jobs"]["cleanup"]["permissions"])
+                self.assertLessEqual(set(job["with"]), set(reusable[True]["workflow_call"]["inputs"]))
+                self.assertEqual(job["with"]["workflow-file"], workflow_file)
+                self.assertEqual(job["with"].get("all-branches"), all_branches)
+                self.assertEqual(
+                    job["with"]["dry-run"],
+                    "${{ github.event_name == 'schedule' && 'false' || format('{0}', inputs['dry-run']) }}",
+                )
 
 
 class PipelineGateTests(unittest.TestCase):

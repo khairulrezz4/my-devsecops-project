@@ -67,8 +67,8 @@ def branch(name, commit=TIP, protected=False):
     return {"name": name, "commit": {"sha": commit}, "protected": protected}
 
 
-def choose(*runs, kept=("main", "prot", "tagged"), tips=(TIP, MAIN_TIP)):
-    chosen = cleanup_runs.select(list(runs), 7, REPO, set(kept), set(tips), NOW, MAX_AGE)
+def choose(*runs, kept=("main", "prot", "tagged"), tips=(TIP, MAIN_TIP), all_branches=False):
+    chosen = cleanup_runs.select(list(runs), 7, REPO, set(kept), set(tips), NOW, MAX_AGE, all_branches)
     return [candidate.run_id for candidate in chosen]
 
 
@@ -242,6 +242,37 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(choose(item), [])
 
+    def test_all_branches_deletes_old_runs_of_every_scope(self):
+        for name, item in {
+            "default branch": run(1, branch="main", commit=sha(11)),
+            "protected branch": run(1, branch="prot", commit=sha(11)),
+            "existing tag": run(1, branch="tagged", commit=sha(11)),
+            "v1": run(1, branch="v1", commit=sha(11)),
+            "release/1": run(1, branch="release/1", commit=sha(11)),
+            "master": run(1, branch="master", commit=sha(11)),
+            "develop": run(1, branch="develop", commit=sha(11)),
+            "Main": run(1, branch="Main", commit=sha(11)),
+            "fork": run(1, commit=sha(11), head_repository={"full_name": "someone/app"}),
+            "null repository": run(1, commit=sha(11), head_repository=None),
+            "null branch": run(1, commit=sha(11), head_branch=None),
+            "release event": run(1, commit=sha(11), event="release"),
+            "merge_group event": run(1, commit=sha(11), event="merge_group"),
+            "schedule event": run(1, commit=sha(11), event="schedule"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(choose(item, all_branches=True), [1])
+
+    def test_all_branches_still_keeps_tips_incomplete_and_young_runs(self):
+        for name, item in {
+            "tip": run(1, commit=TIP),
+            "main tip": run(1, branch="main", commit=MAIN_TIP),
+            "queued": run(1, status="queued"),
+            "in progress": run(1, status="in_progress"),
+            "exactly 30 minutes": run(1, updated=ago(minutes=30)),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(choose(item, all_branches=True), [])
+
     def test_reserved_names_ignore_letter_case(self):
         for name in ("release", "Main", "V1", "Release/1", "DEVELOP"):
             with self.subTest(name):
@@ -314,6 +345,14 @@ class InputTests(unittest.TestCase):
                 fake = FakeGh([run(1)])
                 with self.assertRaises(SystemExit):
                     execute(fake, with_arg("--dry-run", value))
+                self.assertEqual(fake.calls, [])
+
+    def test_bad_all_branches_fails_without_calling_gh(self):
+        for value in ("", "True", "TRUE", "yes", "1", "on", "true ", " false"):
+            with self.subTest(value=value):
+                fake = FakeGh([run(1)])
+                with self.assertRaises(SystemExit):
+                    execute(fake, ARGS + ["--all-branches", value])
                 self.assertEqual(fake.calls, [])
 
     def test_missing_dry_run_fails_without_calling_gh(self):
@@ -449,6 +488,37 @@ class MainTests(unittest.TestCase):
         self.assertEqual(sorted(listed), [1, 2, 3])
         self.assertIn("Would delete run 3 (branch 'gone', finished ", dry.output)
         self.assertEqual(dry.sleeps, 0)
+
+    def test_all_branches_end_to_end(self):
+        runs = [
+            run(1, branch="main", commit=sha(11)),
+            run(2, branch="prot", commit=sha(12)),
+            run(3, branch="v1", commit=sha(13)),
+            run(4, branch="develop", commit=sha(14)),
+            run(5, commit=sha(15), head_branch=None),
+            run(6, commit=sha(16), head_repository={"full_name": "someone/app"}),
+            run(7, branch="main", commit=MAIN_TIP),
+            run(8, commit=TIP),
+            run(9, branch="main", commit=sha(19), status="queued"),
+        ]
+
+        def fake():
+            return FakeGh(runs, branches=[branch("main", MAIN_TIP), branch("prot", sha(4000)), branch(BRANCH)], tags=["v1"], single_protected=["prot"])
+
+        for name, args in {"omitted": ARGS, "false": ARGS + ["--all-branches", "false"]}.items():
+            with self.subTest(name):
+                off = fake()
+                self.assertEqual(execute(off, args), 0)
+                self.assertEqual(off.deleted(), [])
+        on = fake()
+        self.assertEqual(execute(on, ARGS + ["--all-branches", "true"]), 0)
+        self.assertEqual(sorted(on.deleted()), [1, 2, 3, 4, 5, 6])
+        dry = fake()
+        self.assertEqual(execute(dry, with_arg("--dry-run", "true") + ["--all-branches", "true"]), 0)
+        self.assertEqual(dry.deleted(), [])
+        listed = [int(m) for m in re.findall(r"Would delete run (\d+) \(branch ", dry.output)]
+        self.assertEqual(sorted(listed), sorted(on.deleted()))
+        self.assertIn("(branch None, finished ", dry.output)
 
     def test_a_run_that_changed_before_deletion_is_skipped_and_the_next_is_deleted(self):
         for change in ({"updated_at": ago(minutes=1)}, {"status": "in_progress"}):

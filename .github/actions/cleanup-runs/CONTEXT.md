@@ -1,6 +1,6 @@
 # cleanup-runs
 
-Permanently deletes old completed runs of one workflow on all feature branches, with their logs and artifacts. The rules are in `scripts/cleanup_runs.py`.
+Permanently deletes old completed runs of one workflow on all feature branches, with their logs and artifacts. With `all-branches` set to `true` it deletes them for every branch, event, and source, except runs at a branch's latest commit. The rules are in `scripts/cleanup_runs.py`.
 
 - **Used by:** `reusable-cleanup.yml`
 - **Needs:** Python 3.12 and a token with `actions: write` and `contents: read`

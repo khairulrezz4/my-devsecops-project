@@ -1,0 +1,38 @@
+---
+# Every day at 02:00 MYT it permanently deletes old completed runs of ci.yml
+# (Template self-test) of every branch, event, and source in this repository,
+# including main, except runs at a branch's latest commit, with their
+# logs and artifacts. This cannot be undone. Read "cleanup" in section 5 and
+# the limits in section 8 of the guide first.
+name: Template run cleanup
+
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: List the runs and delete nothing
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-cleanup-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Clean up old runs
+    permissions:
+      actions: write
+      contents: read
+    uses: ./.github/workflows/reusable-cleanup.yml
+    with:
+      workflow-file: ci.yml
+      all-branches: 'true'
+      # Only a schedule sets false by itself. format() keeps a missing manual value empty, which never deletes.
+      dry-run: ${{ github.event_name == 'schedule' && 'false' || format('{0}', inputs['dry-run']) }}
