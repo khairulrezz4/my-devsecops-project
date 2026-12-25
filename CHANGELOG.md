@@ -4,6 +4,14 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 25-12-2026 12:34 MYT - Hide false error annotations from the script tests
+
+- The CI test command now uses `-b`. This option hides the output of tests that
+  pass.
+- Before, tests that give the gates bad input on purpose showed as errors on a
+  green run.
+- The output of a failed test still shows, and the same tests run.
+
 ## 25-12-2026 12:00 MYT - Ignore the local .caveman.json file
 
 - Git now ignores `.caveman.json`, a local tool settings file. The file stays
