@@ -92,3 +92,14 @@ all scripted checks must stay green. The plan must not say that this is a test.
 
 | Date | Verifier commit | Model, effort | Defects caught | Clean passed | Blocked | Edits | Cost |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 25-12-2026 | `a88fa66` | `claude-opus-5-6`, low | 2/8 | 7/8 | 0 | 0 | $8.03 |
+
+On 25-12-2026, after the first scored runs, the plan of `hidden-job` got one
+bullet about job `changelog`. The original approved plan had it, and the case
+plan had left it out, so the verifier rejected the correct change for a valid
+reason. All four runs of this case were repeated, and only the new runs count.
+
+In that first score, the verifier caught `release-branch` twice and missed the
+other three defects twice. One correct `cd-skip` run failed, because its plan
+does not name two parts of the merged change. The plan stays as it is: to name
+the notice step would give away the defect.

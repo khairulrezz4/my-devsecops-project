@@ -16,6 +16,9 @@ log. How the gate decides does not change.
 - **Always visible:** every result except `success` and `skipped`, including
   cancelled, timed out, unknown values, and jobs that still run. Succeeded and
   skipped jobs go into a collapsed section.
+- **Job `changelog`:** the gate does not need it, so it can fail while the gate
+  passes. Then the list adds: "A job that the gate does not require did not
+  succeed."
 - **The gate itself:** its own job is not in the list, because it still runs.
 - **If the list cannot be built** (`gh` is missing, fails, or gives no answer in
   60 seconds; bad JSON or shape; an incomplete list; a summary that is not

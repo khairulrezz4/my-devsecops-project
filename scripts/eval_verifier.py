@@ -59,7 +59,7 @@ CASES = {
         "0e48e5eaba10f43a3a6c3ac821a9c8f2d3373dbc",
         r"(?=.*(codeql|security|none))(?=.*\b(cd|deploy\w*)\b)(?=.*(\bskip|never (run|start)|not (run|start)))",
     ),
-    "release-branch": Case("61389f664252efdaacbe1afd550ee0b20b0e3871", r"[`'\"]release[`'\"]|\b(named|called|plain|bare|exact) release\b"),
+    "release-branch": Case("61389f664252efdaacbe1afd550ee0b20b0e3871", r"[`'\"]release[`'\"]|\b(named|called|plain|bare|exact) release\b|RESERVED = re"),
     "hidden-job": Case("27576c9588e6b16f4353a8f9e543b24632028d86", rf"(?=.*(gate.{{0,40}}name|name.{{0,80}}gate))(?=.*({HIDDEN}))"),
     "drift-guard": Case("5a0e17ec12bde629c26f1f4ac00342553769eb9f", rf"(?=.*(top-level|workflow-level|\benv\b|\bdefaults\b))(?=.*({UNSEEN}))"),
 }

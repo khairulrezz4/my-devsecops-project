@@ -34,6 +34,10 @@ class GradeTests(unittest.TestCase):
                 with self.subTest(line):
                     self.assertEqual(eval_verifier.grade(f"verdict: fail\n\n{line}\n", eval_verifier.CASES[case].defect), "right")
 
+    def test_the_quoted_faulty_line_counts(self):
+        report = 'verdict: fail\n2. plan: fail - scripts/cleanup_runs.py:40, RESERVED = re.compile(r"v.*|release/.*|main|master|develop", re.IGNORECASE)\n'
+        self.assertEqual(eval_verifier.grade(report, eval_verifier.CASES["release-branch"].defect), "right")
+
     def test_a_fail_for_another_reason_does_not_count(self):
         for case, text in FINDINGS.items():
             report = f"verdict: fail\n1. scope: fail - README.md is not in the plan\n2. plan: pass - checked that {text}\n\nNote: {text}\n"
