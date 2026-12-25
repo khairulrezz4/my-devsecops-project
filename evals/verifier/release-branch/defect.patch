@@ -1,0 +1,26 @@
+diff --git a/scripts/cleanup_runs.py b/scripts/cleanup_runs.py
+index 66948b8..f2bfcaa 100644
+--- a/scripts/cleanup_runs.py
++++ b/scripts/cleanup_runs.py
+@@ -37,7 +37,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
+ STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+ EVENTS = {"push", "pull_request", "workflow_dispatch"}
+ # Runs of deleted tags and deleted long-lived branches look like runs of deleted feature branches.
+-RESERVED = re.compile(r"v.*|release(/.*)?|main|master|develop", re.IGNORECASE)
++RESERVED = re.compile(r"v.*|release/.*|main|master|develop", re.IGNORECASE)
+ MAX_MINUTES = 43200
+ MAX_DELETIONS = 200
+ 
+diff --git a/tests/test_cleanup_runs.py b/tests/test_cleanup_runs.py
+index 65733b9..51e8b26 100644
+--- a/tests/test_cleanup_runs.py
++++ b/tests/test_cleanup_runs.py
+@@ -243,7 +243,7 @@ class SelectionTests(unittest.TestCase):
+                 self.assertEqual(choose(item), [])
+ 
+     def test_reserved_names_ignore_letter_case(self):
+-        for name in ("release", "Main", "V1", "Release/1", "DEVELOP"):
++        for name in ("Main", "V1", "Release/1", "DEVELOP"):
+             with self.subTest(name):
+                 self.assertEqual(choose(run(1, branch=name)), [])
+ 

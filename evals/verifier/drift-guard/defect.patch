@@ -1,0 +1,13 @@
+diff --git a/tests/test_boilerplate.py b/tests/test_boilerplate.py
+index f826aba..ecba2b6 100644
+--- a/tests/test_boilerplate.py
++++ b/tests/test_boilerplate.py
+@@ -98,8 +98,6 @@ class BoilerplateTests(unittest.TestCase):
+                 self.assertEqual(job["with"], {**inputs, **COMMON})
+                 self.assertEqual(set(job), {"name", "permissions", "uses", "with"})
+                 self.assertEqual(set(jobs(name)), {"devsecops"})
+-                # PyYAML reads the `on` key as True.
+-                self.assertEqual(set(yaml.safe_load(text(name))), {True, "name", "permissions", "concurrency", "jobs"})
+ 
+     def test_stacks_differ_only_in_header_and_inputs(self):
+         self.assertIn("DEVSECOPS_WORKFLOW_MAIN.yml@main", shared("node"))

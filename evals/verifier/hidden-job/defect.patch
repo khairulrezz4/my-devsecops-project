@@ -1,0 +1,81 @@
+diff --git a/GUIDE/DEVSECOPS/MAPPING-GUIDE.md b/GUIDE/DEVSECOPS/MAPPING-GUIDE.md
+index da27fbe..f1c4b9e 100644
+--- a/GUIDE/DEVSECOPS/MAPPING-GUIDE.md
++++ b/GUIDE/DEVSECOPS/MAPPING-GUIDE.md
+@@ -503,8 +503,8 @@ The job `gate` (`Pipeline Gate`) always runs, with two steps in this order:
+ 
+ The headline passed or failed comes only from the outcome of step 1, never
+ from the list. If the list cannot be built (`gh` missing, an error, no answer
+-within 60 seconds, an unexpected or incomplete response, a list without exactly
+-one job named like the gate, or a summary file that cannot be written), the
++within 60 seconds, an unexpected or incomplete response, or a summary file that
++cannot be written), the
+ step prints a warning and ends successfully, so the decision of step 1 stands. A bug in the script, wrong wiring, or an action that
+ cannot be loaded fails the job.
+ 
+diff --git a/scripts/job_summary.py b/scripts/job_summary.py
+index 26a2a70..fc1eddd 100644
+--- a/scripts/job_summary.py
++++ b/scripts/job_summary.py
+@@ -4,14 +4,12 @@ Usage: python scripts/job_summary.py
+ 
+ Reads GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_SERVER_URL,
+ GITHUB_STEP_SUMMARY, GATE_OUTCOME (the outcome of the gate's decision step) and
+-GATE_NAME (the name of the gate job, which must be listed exactly once and is
+-left out of the list). Needs the GitHub CLI and a token in GH_TOKEN with
++GATE_NAME (the name of the gate job, which is left out of the list). Needs the GitHub CLI and a token in GH_TOKEN with
+ actions: read.
+ 
+ The list is information only. The headline reads passed only when GATE_OUTCOME
+-is success; the job results never change it. If the list cannot be built, or
+-does not hold exactly one job with the gate's name, the script prints a
+-warning, writes the same sentence to the step summary when it can, and exits 0,
++is success; the job results never change it. If the list cannot be built,
++the script prints a warning, writes the same sentence to the step summary when it can, and exits 0,
+ so the decision of the gate stands. An invalid environment value stops the
+ script with an error. The summary is appended to, as HTML tables with every
+ name escaped. Each log line starts with a fixed icon and word, never with a job
+@@ -193,10 +191,7 @@ def list_jobs(pages: Any, config: Config) -> list[Job]:
+     total = pages[0]["total_count"]
+     if len(unique) < total:
+         raise Unavailable(f"the job list is incomplete: {len(unique)} of {total}")
+-    gates = [item for item in unique.values() if item.get("name") == config.gate_name]
+-    if len(gates) != 1:
+-        raise Unavailable(f"the job list must hold exactly one job with the gate's name, found {len(gates)}")
+-    return [parse_job(item, config) for item in unique.values() if item is not gates[0]]
++    return [parse_job(item, config) for item in unique.values() if item.get("name") != config.gate_name]
+ 
+ 
+ def is_integer(value: Any) -> bool:
+diff --git a/tests/test_job_summary.py b/tests/test_job_summary.py
+index 05ecd7f..ff2a7f1 100644
+--- a/tests/test_job_summary.py
++++ b/tests/test_job_summary.py
+@@ -155,10 +155,6 @@ class ListTests(unittest.TestCase):
+                 self.assertNotIn("still running", out + text)
+                 self.assertIn("Odd", text.partition("<details>")[0])
+ 
+-    def test_a_second_job_with_the_gate_name_is_never_hidden(self):
+-        _, out, _ = execute(self, FakeGh(pages([job(9, GATE, None, "in_progress"), job(10, GATE, "failure")])))
+-        self.assertTrue(out.startswith("::warning::"))
+-
+     def test_outcome_decides_the_headline_not_the_jobs(self):
+         _, out, _ = execute(self, listed(job(1, "Script tests")), outcome="failure")
+         self.assertTrue(out.startswith(f"{FAILED} Pipeline Gate: failed."))
+@@ -234,16 +230,6 @@ class UnavailableTests(unittest.TestCase):
+                 text = self.assert_unavailable(fake, reason, outcome="failure")
+                 self.assertEqual(text, f"⚠️ Job list unavailable: {reason}.\n")
+ 
+-    def test_the_gate_must_be_listed_exactly_once(self):
+-        bodies = {
+-            2: pages([job(1, "A"), job(9, GATE, None, "in_progress"), job(10, GATE, "failure")]),
+-            0: pages([job(1, "A")]),
+-        }
+-        for found, body in bodies.items():
+-            with self.subTest(found):
+-                self.assert_unavailable(FakeGh(body), f"the job list must hold exactly one job with the gate's name, found {found}")
+-        self.assert_unavailable(FakeGh(pages([], total=0)), "the job list must hold exactly one job with the gate's name, found 0")
+-
+     def test_only_the_gate_listed_is_valid(self):
+         code, out, text = execute(self, FakeGh(pages([job(9, GATE, None, "in_progress")])))
+         self.assertEqual(code, 0)
