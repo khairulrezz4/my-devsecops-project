@@ -4,6 +4,15 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 25-12-2026 12:18 MYT - Score the pipeline-verifier on old changes
+
+- Added `scripts/eval_verifier.py`. It gives one verifier file four old changes
+  with a known answer, and counts the defects that it catches and the correct
+  changes that it passes.
+- Added the cases, the fixed rules, and the result table in `evals/`.
+- The script starts live agents and runs only by hand. CI runs only its tests,
+  with a fake agent.
+
 ## 25-12-2026 12:00 MYT - Ignore the local .caveman.json file
 
 - Git now ignores `.caveman.json`, a local tool settings file. The file stays

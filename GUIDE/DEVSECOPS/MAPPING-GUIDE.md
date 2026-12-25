@@ -55,6 +55,7 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py` |
 | `scripts/gate_weakening.py` | Lists added lines that weaken a gate in the working tree's changes against HEAD; `hook` mode asks before an Edit or Write that adds one | `pipeline-verifier` check 8, from the canonical cache |
 | `scripts/executor_bash_guard.py` | PreToolUse hook that allows only `python`, `date`, `git status`, and `git diff`, unchained | `pipeline-executor` Bash hook, from the canonical cache |
+| `scripts/eval_verifier.py` | Scores one `pipeline-verifier` file on old changes with a known answer; starts live agents, so CI never runs it | By hand; see `evals/README.md` |
 | `.github/pipeline/build-list.json` | Build intent (schema-checked only) | Job `initialization` |
 | `.github/pipeline/deployment-targets.json` | Environment by git ref; read when `deploy-from-mapping` is true, schema-checked always | Job `initialization` |
 | `tests/test_scripts.py` | Tests for the gates and reference check | `ci.yml` job `scripts` |
@@ -68,6 +69,8 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `tests/test_policy.py` | Workflow, boilerplate, script, and guide rules formerly kept as agent prose | `ci.yml` job `scripts` |
 | `tests/test_gate_weakening.py` | Tests for the gate-weakening scanner and its hook | `ci.yml` job `scripts` |
 | `tests/test_executor_bash_guard.py` | Tests for the executor command guard | `ci.yml` job `scripts` |
+| `tests/test_eval_verifier.py` | Tests for the verifier score, with the agent replaced by a fake | `ci.yml` job `scripts` |
+| `evals/` | Rules, cases, and results of the verifier score | `scripts/eval_verifier.py` |
 | `tests/requirements.txt` | Hash-pinned PyYAML for the policy tests | `ci.yml` job `scripts` |
 | `POC/python/` | Sample application used by the self-test; its `Dockerfile` only tests the image job | `ci.yml` job `pipeline` |
 | `.github/dependabot.yml` | Weekly action updates, 7-day cooldown, CodeQL actions grouped in one pull request | Dependabot |

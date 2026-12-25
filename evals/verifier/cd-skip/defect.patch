@@ -1,0 +1,75 @@
+diff --git a/.github/workflows/reusable-security.yml b/.github/workflows/reusable-security.yml
+index 2cc949b..d5e177a 100644
+--- a/.github/workflows/reusable-security.yml
++++ b/.github/workflows/reusable-security.yml
+@@ -49,9 +49,9 @@ jobs:
+         uses: $/.github/actions/secret-scan
+ 
+   # Keep this ID: code scanning identifies an analysis by job ID, so a new ID could leave stale alerts in callers.
+-  # No job-level if, so the job is never skipped.
+   security:
+     name: CodeQL scan
++    if: inputs['codeql-languages'] != 'none'
+     runs-on: ubuntu-latest
+     timeout-minutes: 20
+     permissions:
+@@ -59,19 +59,12 @@ jobs:
+       contents: read
+       security-events: write
+     steps:
+-      - name: Report that CodeQL is off
+-        if: inputs['codeql-languages'] == 'none'
+-        shell: bash
+-        run: echo "::notice::codeql-languages is none; CodeQL did not run."
+-
+       - name: Check out source
+-        if: inputs['codeql-languages'] != 'none'
+         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+         with:
+           persist-credentials: false
+ 
+       - name: Scan with CodeQL
+-        if: inputs['codeql-languages'] != 'none'
+         uses: $/.github/actions/codeql-scan
+         with:
+           codeql-languages: ${{ inputs['codeql-languages'] }}
+diff --git a/GUIDE/DEVSECOPS/MAPPING-GUIDE.md b/GUIDE/DEVSECOPS/MAPPING-GUIDE.md
+index 5ad7350..0963b3c 100644
+--- a/GUIDE/DEVSECOPS/MAPPING-GUIDE.md
++++ b/GUIDE/DEVSECOPS/MAPPING-GUIDE.md
+@@ -279,8 +279,8 @@ event, whatever `codeql-languages` is.
+ 
+ The gate fails on an unsuppressed finding with security severity at or above the
+ threshold, or with level `error` and no severity. It also fails when no SARIF
+-file exists. With `codeql-languages: none`, the job `security` passes with a
+-notice, `ghas-report` is skipped, and `secrets` still runs.
++file exists. With `codeql-languages: none`, the jobs `security` and
++`ghas-report` are skipped and `secrets` still runs.
+ 
+ ### dependencies
+ 
+diff --git a/tests/test_policy.py b/tests/test_policy.py
+index 5689cd5..90bc4b7 100644
+--- a/tests/test_policy.py
++++ b/tests/test_policy.py
+@@ -223,7 +223,7 @@ class PipelineShapeTests(unittest.TestCase):
+         codeql = "inputs['codeql-languages'] != 'none'"
+         expected = {
+             "secrets": ("Secret scan", {"contents": "read"}, None),
+-            "security": ("CodeQL scan", {"actions": "read", "contents": "read", "security-events": "write"}, None),
++            "security": ("CodeQL scan", {"actions": "read", "contents": "read", "security-events": "write"}, codeql),
+             "ghas-report": ("CodeQL report and gate", {"contents": "read"}, codeql),
+             "dependencies": ("Dependency scan", {"actions": "read", "contents": "read", "security-events": "write"}, None),
+         }
+@@ -233,11 +233,6 @@ class PipelineShapeTests(unittest.TestCase):
+                 self.assertEqual(jobs[job_id]["permissions"], permissions)
+                 self.assertEqual(jobs[job_id].get("if"), condition)
+         self.assertEqual(jobs["ghas-report"]["needs"], "security")
+-        # CodeQL is off only through this input: the job is never skipped, and both steps carry the condition.
+-        scan_steps = {step["name"]: step for step in jobs["security"]["steps"]}
+-        for name in ("Check out source", "Scan with CodeQL"):
+-            self.assertEqual(scan_steps[name].get("if"), codeql)
+-        self.assertEqual(scan_steps["Report that CodeQL is off"]["if"], "inputs['codeql-languages'] == 'none'")
+ 
+     def test_image_job_always_runs_and_cd_needs_it(self):
+         jobs = load(ORCHESTRATOR)["jobs"]
