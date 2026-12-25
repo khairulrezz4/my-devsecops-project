@@ -4,7 +4,7 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
-## 25-12-2026 12:58 MYT - Score the pipeline-verifier on old changes
+## 25-12-2026 13:11 MYT - Score the pipeline-verifier on old changes
 
 - Added `scripts/eval_verifier.py`. It gives one verifier file four old changes
   with a known answer, and counts the defects that it catches and the correct
@@ -14,6 +14,14 @@ description.
   with a fake agent.
 - First score, for `claude-opus-5-6` at low effort: 2 of 8 defects caught, and
   7 of 8 correct changes passed.
+
+## 25-12-2026 12:34 MYT - Hide false error annotations from the script tests
+
+- The CI test command now uses `-b`. This option hides the output of tests that
+  pass.
+- Before, tests that give the gates bad input on purpose showed as errors on a
+  green run.
+- The output of a failed test still shows, and the same tests run.
 
 ## 25-12-2026 12:00 MYT - Ignore the local .caveman.json file
 
