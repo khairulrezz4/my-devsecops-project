@@ -4,6 +4,15 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 25-12-2026 11:44 MYT - Group the CodeQL action updates in one pull request
+
+- Dependabot now updates all `github/codeql-action/*` actions in one pull
+  request. Before, it opened one for each action, and CodeQL fails when its
+  steps use different versions.
+- The weekly schedule and the 7-day cooldown are unchanged. Security updates
+  are not grouped.
+- Added a test for the group, and updated the guide section 1.
+
 ## 24-12-2026 19:47 MYT - Upgrade the models of the pipeline agents
 
 - `pipeline-planner` now runs on `claude-opus-5-6` instead of
