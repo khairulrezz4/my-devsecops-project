@@ -4,6 +4,14 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 25-12-2026 11:56 MYT - Update the CodeQL actions to 4.39.7
+
+- Updated `github/codeql-action/init`, `autobuild`, `analyze`, and
+  `upload-sarif` from 4.39.5 to 4.39.7. All four pins use the commit SHA of
+  the upstream `v4.39.7` tag.
+- This is the first grouped CodeQL update from Dependabot. It replaces pull
+  requests #34 to #37.
+
 ## 25-12-2026 11:44 MYT - Group the CodeQL action updates in one pull request
 
 - Dependabot now updates all `github/codeql-action/*` actions in one pull
