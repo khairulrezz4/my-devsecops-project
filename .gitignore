@@ -34,6 +34,7 @@ pnpm-debug.log*
 # IDE and operating-system files
 .idea/
 .vscode/
+.caveman.json
 *.swp
 .DS_Store
 Thumbs.db
