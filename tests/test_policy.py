@@ -119,6 +119,11 @@ class WorkflowPolicyTests(unittest.TestCase):
                     with self.subTest(f"{path.relative_to(ROOT)}:{owner}:{step.get('name')}"):
                         self.assertFalse(str(step.get("uses", "")).startswith("./"), "a step's ./ resolves in the caller's checkout; use $/")
 
+    def test_dependabot_groups_codeql_actions(self):
+        updates = load(ROOT / ".github/dependabot.yml")["updates"]
+        groups = [entry.get("groups") for entry in updates if entry["package-ecosystem"] == "github-actions"]
+        self.assertEqual(groups, [{"codeql-action": {"patterns": ["github/codeql-action/*"]}}])
+
 
 class GateDefaultTests(unittest.TestCase):
     """Loosening a gate default must be a deliberate, reviewed edit to this test."""

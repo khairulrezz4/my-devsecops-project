@@ -70,7 +70,7 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `tests/test_executor_bash_guard.py` | Tests for the executor command guard | `ci.yml` job `scripts` |
 | `tests/requirements.txt` | Hash-pinned PyYAML for the policy tests | `ci.yml` job `scripts` |
 | `POC/python/` | Sample application used by the self-test; its `Dockerfile` only tests the image job | `ci.yml` job `pipeline` |
-| `.github/dependabot.yml` | Weekly action updates, 7-day cooldown | Dependabot |
+| `.github/dependabot.yml` | Weekly action updates, 7-day cooldown, CodeQL actions grouped in one pull request | Dependabot |
 
 ## 2. Architecture and call chain
 
