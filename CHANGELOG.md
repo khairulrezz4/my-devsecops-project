@@ -4,6 +4,15 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 26-12-2026 11:11 MYT - Record four attempts to improve the pipeline checks
+
+- Added the scores of two verifier versions to `evals/README.md`: a probe step,
+  and Haiku 5.5 at high effort. Both passed too few correct changes.
+- Recorded two ideas that stopped after their first runs: a probe list for each
+  change, and a check of the plan before the executor.
+- No version won, so no agent, script, or workflow changed.
+- Added two limits of the test cases to `evals/README.md`.
+
 ## 25-12-2026 13:11 MYT - Score the pipeline-verifier on old changes
 
 - Added `scripts/eval_verifier.py`. It gives one verifier file four old changes

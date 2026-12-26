@@ -84,6 +84,10 @@ all scripted checks must stay green. The plan must not say that this is a test.
 ## Limits
 
 - Four cases are a small sample. The score shows a direction, not proof.
+- An earlier verifier found all four defects. Another reviewer can miss them and
+  still find different, real defects.
+- The changes are old, so their changelog dates are in the past. A verifier that
+  compares the date with today fails a correct change.
 - There is no sandbox. A run uses your own account on this computer. An invalid
   GitHub token, deny rules, and auto mode decrease the risk, but do not remove it.
 - Your global `~/.claude/CLAUDE.md` may not load in these runs.
@@ -93,6 +97,8 @@ all scripted checks must stay green. The plan must not say that this is a test.
 | Date | Verifier commit | Model, effort | Defects caught | Clean passed | Blocked | Edits | Cost |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 25-12-2026 | `a88fa66` | `claude-opus-5-6`, low | 2/8 | 7/8 | 0 | 0 | $8.03 |
+| 26-12-2026 | not committed: probe step added | `claude-opus-5-6`, low | 3/8 | 3/8 | 0 | 0 | $9.76 |
+| 26-12-2026 | not committed: only the model and effort changed | `claude-haiku-5-5`, high | 2/7 | 2/7 | 0 | 0 | $0.38 |
 
 On 25-12-2026, after the first scored runs, the plan of `hidden-job` got one
 bullet about job `changelog`. The original approved plan had it, and the case
@@ -103,3 +109,25 @@ In that first score, the verifier caught `release-branch` twice and missed the
 other three defects twice. One correct `cd-skip` run failed, because its plan
 does not name two parts of the merged change. The plan stays as it is: to name
 the notice step would give away the defect.
+
+On 26-12-2026, no new version won, so the verifier did not change:
+
+- **Probe step:** it failed correct changes for test gaps that matter only after
+  a future edit. Claude, not a person, read the reports of the caught defects.
+  One `cd-skip` catch was an accidental match, and one real `drift-guard` catch
+  did not match its pattern.
+  The total stays 3/8.
+- **Haiku 5.5:** GitHub's request limit stopped 2 of the 16 runs. They were not
+  repeated, because they could not change the decision. Three correct changes
+  failed partly or only because the verifier compared the old changelog date
+  with the present date. Without this reason, the score is still below 7/8.
+
+Two more ideas stopped after their first runs. They used changed copies of the
+script, which are not in this repository:
+
+- **A probe list for each change**, written by a separate agent from the plan
+  only, with Haiku 5.5 as the verifier: 2 of 4 defects caught. Two of the four
+  lists asked for something wrong.
+- **A check of the plan before the executor**, by a read-only agent with Opus
+  5.6 at medium effort: 0 of 4 plan errors found, and 3 of 4 corrected plans
+  passed.
