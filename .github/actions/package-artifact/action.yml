@@ -9,6 +9,10 @@ inputs:
   artifact-name:
     description: Artifact name
     required: true
+  retention-days:
+    description: Days to keep the artifact
+    required: false
+    default: '7'
 
 outputs:
   sha256:
@@ -43,5 +47,5 @@ runs:
         name: ${{ inputs['artifact-name'] }}
         path: ${{ runner.temp }}/package.tar.gz
         if-no-files-found: error
-        retention-days: 7
+        retention-days: ${{ inputs['retention-days'] }}
         compression-level: 0

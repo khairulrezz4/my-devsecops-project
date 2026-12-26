@@ -1,6 +1,6 @@
 ---
 name: Verify build package
-description: Download the build package, verify its SHA-256, and unpack it to $RUNNER_TEMP/artifact
+description: Download the build package, verify its SHA-256, and unpack it to a directory in $RUNNER_TEMP
 
 inputs:
   artifact-name:
@@ -9,23 +9,39 @@ inputs:
   artifact-sha256:
     description: Expected SHA-256 of the package, from the CI job
     required: true
+  directory:
+    description: Directory in $RUNNER_TEMP to unpack into; lowercase letters and '-'
+    required: false
+    default: artifact
 
 runs:
   using: composite
   steps:
+    - name: Validate target directory
+      env:
+        DIRECTORY: ${{ inputs['directory'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ ! "$DIRECTORY" =~ ^[a-z][a-z-]*$ ]]; then
+          echo "::error::directory must be lowercase letters and '-'."
+          exit 1
+        fi
+
     - name: Download build artifact
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: ${{ inputs['artifact-name'] }}
-        path: ${{ runner.temp }}/download
+        path: ${{ runner.temp }}/download/${{ inputs['directory'] }}
 
     - name: Verify and unpack build package
       env:
         EXPECTED_SHA256: ${{ inputs['artifact-sha256'] }}
+        DIRECTORY: ${{ inputs['directory'] }}
       shell: bash
       run: |
         set -euo pipefail
-        package="$RUNNER_TEMP/download/package.tar.gz"
+        package="$RUNNER_TEMP/download/$DIRECTORY/package.tar.gz"
         echo "$EXPECTED_SHA256  $package" | sha256sum --check --strict
-        mkdir "$RUNNER_TEMP/artifact"
-        tar -xzf "$package" -C "$RUNNER_TEMP/artifact"
+        mkdir "$RUNNER_TEMP/$DIRECTORY"
+        tar -xzf "$package" -C "$RUNNER_TEMP/$DIRECTORY"

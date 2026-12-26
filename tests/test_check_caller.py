@@ -114,6 +114,36 @@ class CallerTests(unittest.TestCase):
         del older[True]["workflow_call"]["inputs"]["deploy-from-mapping"]
         self.assertFails(self.check_mapped(self.mapped(), older), "'deploy-from-mapping' is not declared")
 
+    HELM = {"helm-chart": "chart", "helm-release": "web", "helm-namespace": "web", "image-from-artifact": "true"}
+
+    def helm(self, mapping=False, omit=None, **overrides):
+        caller = self.mapped(script="") if mapping else CALLER.replace("deploy-enabled: false", "deploy-enabled: true")
+        if not mapping:
+            caller = caller.replace("deploy-environment: ''", "deploy-environment: staging")
+        values = {**self.HELM, "image-context": ".", **overrides}
+        values.pop(omit, None)
+        document = yaml.safe_load(caller)
+        passed = document["jobs"]["devsecops"]["with"]
+        passed.pop(omit, None)
+        passed["deploy-type"] = "helm"
+        passed.update({key: yaml.safe_load(value) for key, value in values.items()})
+        document["on"] = document.pop(True)
+        return yaml.safe_dump(document, sort_keys=False)
+
+    def test_helm_caller_passes_in_list_and_mapping_mode(self):
+        for mapping in (False, True):
+            with self.subTest(mapping=mapping):
+                self.assertEqual(self.check_mapped(self.helm(mapping)), [])
+
+    def test_helm_caller_with_a_deploy_script_fails(self):
+        self.assertFails(self.check_mapped(self.helm(**{"deploy-script": "deploy.sh"})), "needs an empty deploy-script")
+
+    def test_helm_caller_without_a_required_input_fails(self):
+        for key in ("helm-chart", "helm-release", "helm-namespace", "artifact-path", "image-context", "image-from-artifact"):
+            with self.subTest(key):
+                self.assertFails(self.check_mapped(self.helm(omit=key)), f"deploy-type helm needs {key}")
+        self.assertFails(self.check_mapped(self.helm(**{"image-from-artifact": "false"})), "image-from-artifact: true")
+
     def check_cleanup(self, cleanup=CLEANUP):
         # HEAD still holds the old cleanup inputs before this change is committed, so read the working tree.
         def working_tree(central, commit, path):

@@ -4,6 +4,17 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 26-12-2026 21:25 MYT - Deploy a Helm chart to minikube
+
+- Added `deploy-type: helm` and the job `cd-kubernetes`, with the actions
+  `validate-deploy-type` and `helm-release` and the gate `scripts/chart_gate.py`.
+  It works on private repositories only, on a self-hosted runner.
+- Added `image-from-artifact`, which builds the image from the verified build
+  package. `deploy-type: script` callers keep their results.
+- The job `image` now waits for `ci`, so it starts later for every caller.
+- A private repository stores OSV results as a 1-day artifact instead of
+  uploading them to code scanning. The severity gate still blocks.
+
 ## 26-12-2026 20:54 MYT - Correct the callers of setup-runtime in the guide
 
 - Added `reusable-cleanup.yml` to the "Called by" column of

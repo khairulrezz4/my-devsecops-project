@@ -22,6 +22,10 @@ inputs:
     description: Artifact name for the Trivy results, unique in the run
     required: false
     default: trivy-results
+  package-path:
+    description: Unpacked build package to copy to <context>/package before the build. Empty copies nothing
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -65,9 +69,17 @@ runs:
       env:
         CONTEXT: ${{ inputs['context'] }}
         LOCAL_TAG: ${{ inputs['local-tag'] }}
+        PACKAGE_PATH: ${{ inputs['package-path'] }}
       shell: bash
       run: |
         set -euo pipefail
+        if [[ -n "$PACKAGE_PATH" ]]; then
+          if [[ -e "$CONTEXT/package" || -L "$CONTEXT/package" ]]; then
+            echo "::error::$CONTEXT/package already exists; the build package goes there."
+            exit 1
+          fi
+          cp -a -- "$PACKAGE_PATH" "$CONTEXT/package"
+        fi
         docker build \
           --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
           --label "org.opencontainers.image.revision=$GITHUB_SHA" \
