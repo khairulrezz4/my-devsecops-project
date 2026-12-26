@@ -4,6 +4,11 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 26-12-2026 20:54 MYT - Correct the callers of setup-runtime in the guide
+
+- Added `reusable-cleanup.yml` to the "Called by" column of
+  `.github/actions/setup-runtime/action.yml` in section 1 of the mapping guide.
+
 ## 26-12-2026 20:40 MYT - Add a script that lists the callers of a workflow or action
 
 - Added `scripts/show_callers.py`. It lists the direct and transitive callers of
