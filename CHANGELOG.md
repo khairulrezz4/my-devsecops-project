@@ -4,6 +4,16 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 26-12-2026 20:40 MYT - Add a script that lists the callers of a workflow or action
+
+- Added `scripts/show_callers.py`. It lists the direct and transitive callers of
+  a workflow or composite action, with file, line, job, and the jobs that need
+  that job. It only reads files.
+- It does not show application repositories that call this one, or
+  `scripts/*.py` run by steps.
+- No workflow runs the script; run it by hand. Its tests are in
+  `tests/test_show_callers.py`.
+
 ## 26-12-2026 11:11 MYT - Record four attempts to improve the pipeline checks
 
 - Added the scores of two verifier versions to `evals/README.md`: a probe step,
