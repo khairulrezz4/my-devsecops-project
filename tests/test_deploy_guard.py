@@ -140,6 +140,7 @@ class GuardTestCase(unittest.TestCase):
             "mapping": "true",
             "environment": "",
             "script": "deploy.sh",
+            "type": "script",
             "artifact": "dist",
             "branches": "refs/heads/main",
             "event": "push",
@@ -159,6 +160,7 @@ class GuardTestCase(unittest.TestCase):
             "DEPLOY_FROM_MAPPING": values["mapping"],
             "DEPLOY_ENVIRONMENT": values["environment"],
             "DEPLOY_SCRIPT": values["script"],
+            "DEPLOY_TYPE": values["type"],
             "ARTIFACT_PATH": values["artifact"],
             "DEPLOY_BRANCHES": values["branches"],
             "DEFAULT_BRANCH": values["default_branch"],
@@ -352,6 +354,37 @@ class ListGuardTests(GuardTestCase):
 
     def test_empty_environment_is_rejected(self):
         self.assertFails(self.guard(mapping="false"), "requires deploy-environment")
+
+
+class HelmGuardTests(GuardTestCase):
+    """Only deploy-type helm may omit deploy-script."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_mapping()
+
+    def helm(self, **overrides):
+        return self.guard(**{"type": "helm", "script": "", **overrides})
+
+    def test_helm_without_a_script_deploys_in_both_modes(self):
+        self.assertDeploys(self.helm(), "staging")
+        self.assertDeploys(self.helm(mapping="false", environment="staging"), "")
+
+    def test_helm_without_artifact_path_fails(self):
+        self.assertFails(self.helm(artifact=""), "artifact-path")
+        self.assertFails(self.helm(mapping="false", environment="staging", artifact=""), "artifact-path")
+
+    def test_other_types_without_a_script_fail(self):
+        for deploy_type in ("", "Helm", "x"):
+            with self.subTest(deploy_type):
+                self.assertFails(self.guard(type=deploy_type, script=""), "deploy-script")
+                self.assertFails(self.guard(type=deploy_type, script="", mapping="false", environment="staging"), "deploy-script")
+
+    def test_blocked_events_never_deploy(self):
+        for event in BLOCKED_EVENTS:
+            with self.subTest(event):
+                self.assertSkips(self.helm(event=event), f"event {event} never deploys")
+                self.assertSkips(self.helm(event=event, mapping="false", environment="staging"), f"event {event} never deploys")
 
 
 if __name__ == "__main__":

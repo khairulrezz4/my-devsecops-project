@@ -19,6 +19,10 @@ inputs:
     description: 'Orchestrator input deploy-from-mapping: true or false'
     required: false
     default: 'false'
+  deploy-type:
+    description: 'Orchestrator input deploy-type. Only helm may have an empty deploy-script'
+    required: false
+    default: script
 
 outputs:
   allowed:
@@ -38,6 +42,7 @@ runs:
         ARTIFACT_PATH: ${{ inputs['artifact-path'] }}
         DEPLOY_BRANCHES: ${{ inputs['deploy-branches'] }}
         DEPLOY_FROM_MAPPING: ${{ inputs['deploy-from-mapping'] }}
+        DEPLOY_TYPE: ${{ inputs['deploy-type'] }}
       shell: bash
       run: |
         set -euo pipefail
@@ -47,7 +52,7 @@ runs:
               echo "::error::deploy-from-mapping requires an empty deploy-environment."
               exit 1
             fi
-            if [[ -z "$DEPLOY_SCRIPT" || -z "$ARTIFACT_PATH" ]]; then
+            if [[ (-z "$DEPLOY_SCRIPT" && "$DEPLOY_TYPE" != helm) || -z "$ARTIFACT_PATH" ]]; then
               echo "::error::deploy-from-mapping requires deploy-script and artifact-path."
               exit 1
             fi
@@ -64,7 +69,7 @@ runs:
             exit 1
             ;;
         esac
-        if [[ -z "$DEPLOY_ENVIRONMENT" || -z "$DEPLOY_SCRIPT" || -z "$ARTIFACT_PATH" ]]; then
+        if [[ -z "$DEPLOY_ENVIRONMENT" || (-z "$DEPLOY_SCRIPT" && "$DEPLOY_TYPE" != helm) || -z "$ARTIFACT_PATH" ]]; then
           echo "::error::deploy-enabled requires deploy-environment, deploy-script, and artifact-path."
           exit 1
         fi
