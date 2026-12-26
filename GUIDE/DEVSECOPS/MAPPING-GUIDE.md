@@ -29,7 +29,7 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `.github/actions/validate-pipeline/requirements.txt` | Hash-pinned yamllint | `validate-pipeline` |
 | `.github/actions/deploy-guard/action.yml` | Composite: Deployment input validation, environment choice from the mapping, and ref guard | Job `initialization` |
 | `.github/actions/validate-ci-inputs/action.yml` | Composite: CI input validation | Job `initialization`, `reusable-ci.yml` |
-| `.github/actions/setup-runtime/action.yml` | Composite: Python or Node.js setup | Job `initialization`, `reusable-ci.yml` |
+| `.github/actions/setup-runtime/action.yml` | Composite: Python or Node.js setup | Job `initialization`, `reusable-ci.yml`, `reusable-cleanup.yml` |
 | `.github/actions/package-artifact/action.yml` | Composite: Archive, SHA-256, upload | `reusable-ci.yml` |
 | `.github/actions/secret-scan/action.yml` | Composite: Gitleaks | Job `secrets` |
 | `.github/actions/codeql-scan/action.yml` | Composite: CodeQL analysis and SARIF upload | Job `security` |
@@ -53,6 +53,7 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `scripts/job_summary.py` | Lists the jobs of the current run attempt through `gh`, as a summary table and log lines | `job-summary` |
 | `scripts/check_caller.py` | Checks an application's calls to the central workflows at `main` or the pinned SHA | `tests/test_check_caller.py` |
 | `scripts/check_docs.py` | Changelog and guide file map check | `tests/test_check_docs.py` |
+| `scripts/show_callers.py` | Lists the direct and transitive callers of a workflow or composite action in this repository | By hand |
 | `scripts/gate_weakening.py` | Lists added lines that weaken a gate in the working tree's changes against HEAD; `hook` mode asks before an Edit or Write that adds one | `pipeline-verifier` check 8, from the canonical cache |
 | `scripts/executor_bash_guard.py` | PreToolUse hook that allows only `python`, `date`, `git status`, and `git diff`, unchained | `pipeline-executor` Bash hook, from the canonical cache |
 | `scripts/eval_verifier.py` | Scores one `pipeline-verifier` file on old changes with a known answer; starts live agents, so CI never runs it | By hand; see `evals/README.md` |
@@ -61,6 +62,7 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `tests/test_scripts.py` | Tests for the gates and reference check | `ci.yml` job `scripts` |
 | `tests/fixtures/osv-results.json` | Synthetic OSV-Scanner results for the dependency gate tests | `tests/test_scripts.py` |
 | `tests/test_check_docs.py` | Tests for the document check, including this repository's documents | `ci.yml` job `scripts` |
+| `tests/test_show_callers.py` | Tests for the caller list | `ci.yml` job `scripts` |
 | `tests/test_check_caller.py` | Tests for the caller check | `ci.yml` job `scripts` |
 | `tests/test_boilerplate.py` | Tests that the boilerplate stacks pass the caller check and do not drift or weaken | `ci.yml` job `scripts` |
 | `tests/test_deploy_guard.py` | Tests for the mapping resolver and the deploy guard's real shell steps | `ci.yml` job `scripts` |
@@ -723,7 +725,9 @@ OIDC claim `job_workflow_ref` sees `@refs/heads/main` for these callers.
 1. Reuse or extend a reusable workflow or composite action. Do not copy jobs or
    steps. Put new step logic in `.github/actions/<name>/action.yml` with a
    `CONTEXT.md` next to it, add it to section 1, and pass values as inputs, not
-   as `${{ }}` inside `run`.
+   as `${{ }}` inside `run`. Before you change an existing one, run
+   `python scripts/show_callers.py <name>` to list its callers in this
+   repository.
 2. When adding an input, declare it in the reusable workflow **and** the
    orchestrator, pass it through, and update section 3.
 3. When a job needs a new permission, grant it on the job, the orchestrator
