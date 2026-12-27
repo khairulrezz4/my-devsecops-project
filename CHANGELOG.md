@@ -4,6 +4,20 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 27-12-2026 10:01 MYT - Move the image and Kubernetes jobs into reusable workflows
+
+- Added `reusable-image-build.yml` and `reusable-cd-kubernetes.yml`. The jobs
+  `image` and `cd-kubernetes` now call them. The behaviour does not change.
+- Two check names changed: `Image Build Step / Build and scan image` and
+  `Kubernetes Deployment Step / Kubernetes deployment`. A ruleset that requires
+  an old name must be updated.
+- The Kubernetes workflow has its own job condition for a direct caller: a
+  non-empty environment, a private repository, and no pull request or schedule.
+- The mapping guide has one flow diagram and table in section 2, a summary at
+  the start of each main stage, and section 8 grouped by stage. A new test fails
+  when the section 2 flow differs from the workflows.
+- Human security review is required before merge or deployment.
+
 ## 27-12-2026 09:33 MYT - Give the pipeline executor a writing rule
 
 - `pipeline-executor` now has a rule to write docs and `CHANGELOG.md` entries in

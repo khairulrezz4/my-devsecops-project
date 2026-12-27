@@ -19,6 +19,8 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `.github/workflows/reusable-ci.yml` | Build, test, package | Orchestrator job `ci` |
 | `.github/workflows/reusable-security.yml` | Secret scan, CodeQL, dependency scan, severity gates | Orchestrator job `security` |
 | `.github/workflows/reusable-cd.yml` | Verify package and deploy | Orchestrator job `cd` |
+| `.github/workflows/reusable-image-build.yml` | Build and scan the image; for `helm`, check the chart and upload both | Orchestrator job `image` |
+| `.github/workflows/reusable-cd-kubernetes.yml` | Verify the two packages and deploy the chart to minikube | Orchestrator job `cd-kubernetes` |
 | `.github/workflows/reusable-container.yml` | Build, scan, and push a container image to GHCR | Application caller job, optional |
 | `.github/workflows/reusable-release.yml` | Verify package and publish it as a GitHub release asset | Application caller job, optional |
 | `.github/workflows/reusable-cleanup.yml` | Permanently delete old completed runs of feature branches, or of every branch, event, and source when `all-branches` is `true` | `cleanup_dso.yaml`, optional; `cleanup.yml` |
@@ -29,17 +31,17 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `.github/actions/validate-pipeline/requirements.txt` | Hash-pinned yamllint | `validate-pipeline` |
 | `.github/actions/deploy-guard/action.yml` | Composite: Deployment input validation, environment choice from the mapping, and ref guard | Job `initialization` |
 | `.github/actions/validate-deploy-type/action.yml` | Composite: `deploy-type`, repository visibility, and chart input validation | Job `initialization` |
-| `.github/actions/helm-release/action.yml` | Composite: Render and check a chart, or deploy it to minikube | Orchestrator jobs `image`, `cd-kubernetes` |
+| `.github/actions/helm-release/action.yml` | Composite: Render and check a chart, or deploy it to minikube | `reusable-image-build.yml`, `reusable-cd-kubernetes.yml` |
 | `.github/actions/validate-ci-inputs/action.yml` | Composite: CI input validation | Job `initialization`, `reusable-ci.yml` |
-| `.github/actions/setup-runtime/action.yml` | Composite: Python or Node.js setup | Jobs `initialization` and `image`, `reusable-ci.yml`, `reusable-cleanup.yml` |
-| `.github/actions/package-artifact/action.yml` | Composite: Archive, SHA-256, upload | `reusable-ci.yml`, orchestrator job `image` |
+| `.github/actions/setup-runtime/action.yml` | Composite: Python or Node.js setup | Job `initialization`, `reusable-ci.yml`, `reusable-cleanup.yml`, `reusable-image-build.yml` |
+| `.github/actions/package-artifact/action.yml` | Composite: Archive, SHA-256, upload | `reusable-ci.yml`, `reusable-image-build.yml` |
 | `.github/actions/secret-scan/action.yml` | Composite: Gitleaks | Job `secrets` |
 | `.github/actions/codeql-scan/action.yml` | Composite: CodeQL analysis and SARIF upload | Job `security` |
 | `.github/actions/codeql-report/action.yml` | Composite: Report and CodeQL severity gate | Job `ghas-report` |
 | `.github/actions/dependency-scan/action.yml` | Composite: Dependency review, OSV-Scanner, severity gate | Job `dependencies` |
 | `.github/actions/validate-deploy-script/action.yml` | Composite: Deploy script validation | Job `initialization`, `reusable-cd.yml` |
-| `.github/actions/verify-package/action.yml` | Composite: Download, SHA-256 check, unpack | `reusable-cd.yml`, `reusable-release.yml`, orchestrator jobs `image`, `cd-kubernetes` |
-| `.github/actions/build-scan-image/action.yml` | Composite: Image build and Trivy gate | `reusable-container.yml`, orchestrator job `image` |
+| `.github/actions/verify-package/action.yml` | Composite: Download, SHA-256 check, unpack | `reusable-cd.yml`, `reusable-release.yml`, `reusable-image-build.yml`, `reusable-cd-kubernetes.yml` |
+| `.github/actions/build-scan-image/action.yml` | Composite: Image build and Trivy gate | `reusable-container.yml`, `reusable-image-build.yml` |
 | `.github/actions/push-image/action.yml` | Composite: GHCR push | `reusable-container.yml` |
 | `.github/actions/validate-release/action.yml` | Composite: Tag, asset name and digest checks | `reusable-release.yml` |
 | `.github/actions/publish-release/action.yml` | Composite: Zip and create the release | `reusable-release.yml` |
@@ -83,18 +85,42 @@ action is for, which workflows use it, what it needs, and what it produces.
 
 ## 2. Architecture and call chain
 
-### DevSecOps architecture
+### Pipeline flow
 
 ```mermaid
 flowchart TD
-    CODE["Commit or<br/>pull request"] --> INIT["1. Initialization"]
-    INIT --> CI["2a. Build and test"]
-    INIT --> SEC["2b. Security scan"]
-    CI --> IMG["2c. Image build"]
-    CI --> CD["3. Deploy"]
-    SEC --> CD
-    IMG --> CD
+    subgraph HOSTED["GitHub-hosted runner"]
+        initialization["1. initialization<br/>check inputs"]
+        ci["2. ci<br/>build and test"]
+        security["2. security<br/>scan code"]
+        image["3. image<br/>build and scan"]
+        cd["4. cd<br/>run deploy script"]
+    end
+    subgraph VM["Your VM"]
+        cd-kubernetes["4. cd-kubernetes<br/>deploy to minikube"]
+    end
+    initialization --> ci
+    initialization --> security
+    ci --> image
+    image --> cd
+    security --> cd
+    image --> cd-kubernetes
+    security --> cd-kubernetes
 ```
+
+| Job | File | Runner | Needs |
+| --- | --- | --- | --- |
+| `initialization` | `DEVSECOPS_WORKFLOW_MAIN.yml` | `ubuntu-latest` | None |
+| `ci` | `reusable-ci.yml` | `ubuntu-latest` | `initialization` |
+| `security` | `reusable-security.yml` | `ubuntu-latest` | `initialization` |
+| `image` | `reusable-image-build.yml` | `ubuntu-latest` | `initialization`, `ci` |
+| `cd` | `reusable-cd.yml` | `ubuntu-latest` | `initialization`, `ci`, `security`, `image` |
+| `cd-kubernetes` | `reusable-cd-kubernetes.yml` | `self-hosted`, `minikube` | `initialization`, `ci`, `security`, `image` |
+
+Arrows show the order. The table lists every `needs:`. Only one of `cd` and
+`cd-kubernetes` runs in a run that deploys.
+
+### Controls and gaps
 
 | Stage | Job | Controls | Gaps (not implemented or manual) |
 | --- | --- | --- | --- |
@@ -153,39 +179,20 @@ layer.
 
 ### Call chain
 
-```mermaid
-flowchart TD
-    subgraph APP["Application repository"]
-        CALLER["pipeline_dso.yaml<br/>job: devsecops"]
-        CLEANCALL["cleanup_dso.yaml<br/>job: cleanup"]
-    end
-    subgraph SELF["This repository self-test"]
-        SELFTEST["ci.yml<br/>job: pipeline"]
-        UNIT["ci.yml<br/>job: scripts"]
-        SELFCLEAN["cleanup.yml<br/>job: cleanup"]
-    end
-    CALLER -->|"uses @main or a 40-character SHA"| MAIN["DEVSECOPS_WORKFLOW_MAIN.yml"]
-    SELFTEST -->|"uses ./ path"| MAIN
-    MAIN --> INIT["initialization"]
-    INIT --> CI["ci: reusable-ci.yml"]
-    INIT --> SEC["security: reusable-security.yml<br/>secrets, security, ghas-report, dependencies"]
-    CI --> IMG["image: build-scan-image, helm-release"]
-    CI --> CD["cd: reusable-cd.yml"]
-    SEC --> CD
-    IMG --> CD
-    CI --> KUBE["cd-kubernetes: helm-release"]
-    SEC --> KUBE
-    IMG --> KUBE
-    UNIT -.->|runs| TESTS["tests/"]
-    UNIT --> GATE["ci.yml<br/>job: gate"]
-    SELFTEST --> GATE
-    CALLER -->|"optional job, needs: devsecops"| CONT["reusable-container.yml"]
-    CALLER -->|"optional job, needs: devsecops"| REL["reusable-release.yml"]
-    CLEANCALL -->|"daily or manual"| CLEAN["reusable-cleanup.yml"]
-    SELFCLEAN -->|"daily or manual, uses ./ path"| CLEAN
-```
+Outside the main flow:
 
-Arrows are `needs:`. `image`, `cd`, and `cd-kubernetes` also need
+| Caller | Calls or runs | When |
+| --- | --- | --- |
+| Application `pipeline_dso.yaml`, job `devsecops` | `DEVSECOPS_WORKFLOW_MAIN.yml` at `@main` or a 40-character SHA | Application events |
+| `ci.yml`, job `pipeline` | `DEVSECOPS_WORKFLOW_MAIN.yml` by `./` path | Self-test of this repository |
+| `ci.yml`, job `scripts` | `tests/` | Self-test of this repository |
+| `ci.yml`, job `gate` | Needs jobs `pipeline` and `scripts` | Self-test of this repository |
+| Application job that needs `devsecops` | `reusable-container.yml` | Optional |
+| Application job that needs `devsecops` | `reusable-release.yml` | Optional |
+| Application `cleanup_dso.yaml`, job `cleanup` | `reusable-cleanup.yml` | Daily or manual |
+| `cleanup.yml`, job `cleanup` | `reusable-cleanup.yml` by `./` path | Daily or manual |
+
+`image`, `cd`, and `cd-kubernetes` need
 `initialization` directly. `cd` and `cd-kubernetes` use its `deploy-allowed`
 output, and its `deploy-environment` output when the mapping picks the
 environment. Section 1 lists which job runs each script.
@@ -219,8 +226,10 @@ pipeline caller boilerplate does not call it. `cleanup.yml` sets `all-branches` 
 ## 3. Input mapping
 
 All inputs are declared on the orchestrator and passed through unchanged. The one
-exception is `deploy-environment`: when it is empty, `cd` or `cd-kubernetes`
-receives the environment chosen by the mapping.
+exception is `deploy-environment`: when it is empty, `image`, `cd`, or
+`cd-kubernetes` receives the environment chosen by the mapping. The orchestrator
+also computes `package-chart` for `reusable-image-build.yml` from `deploy-type`
+and `deploy-allowed`.
 
 | Input | Type | Required | Default | Consumed by |
 | --- | --- | --- | --- | --- |
@@ -259,10 +268,10 @@ receives the environment chosen by the mapping.
 | Output | Produced by | Consumed by |
 | --- | --- | --- |
 | `artifact-sha256` | `reusable-ci.yml`, re-exported by the orchestrator | Job `image`, CD and release input `artifact-sha256` |
-| `deploy-allowed` | Job `initialization` | Jobs `cd` and `cd-kubernetes` conditions; job `image` `helm` steps |
+| `deploy-allowed` | Job `initialization` | Jobs `cd` and `cd-kubernetes` conditions; job `image` input `package-chart` |
 | `deploy-environment` | Job `initialization`; set only when `deploy-from-mapping` is true and the ref may deploy | Jobs `image`, `cd`, `cd-kubernetes`, when the input `deploy-environment` is empty |
 | `image` | `reusable-container.yml` | Caller; pushed reference with digest, empty when not pushed |
-| `image`, `image-sha256`, `chart-sha256` | Orchestrator job `image` | Job `cd-kubernetes`; the two SHA-256 values are empty unless `helm` may deploy |
+| `image`, `image-sha256`, `chart-sha256` | `reusable-image-build.yml`, called by orchestrator job `image` | Job `cd-kubernetes`; the two SHA-256 values are empty unless `helm` may deploy |
 
 ### reusable-container.yml inputs
 
@@ -291,6 +300,33 @@ receives the environment chosen by the mapping.
 | `dry-run` | string | no | `'true'` | Only the exact text `false` deletes; `true` lists the runs; any other text fails |
 | `all-branches` | string | no | `'false'` | Only the exact text `true` deletes old completed runs of every branch, event, and source, except runs at a branch's latest commit; `false` keeps the feature-branch scope; any other text fails |
 
+### reusable-image-build.yml inputs
+
+| Input | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `image-context` | string | no | `''` | Orchestrator input of the same name |
+| `image-severity-threshold` | string | no | `high` | Orchestrator input of the same name |
+| `image-ignore-unfixed` | boolean | no | `false` | Orchestrator input of the same name |
+| `image-from-artifact` | boolean | no | `false` | Orchestrator input of the same name |
+| `artifact-name` | string | no | `build-artifact` | Orchestrator input of the same name |
+| `artifact-sha256` | string | no | `''` | Output of job `ci` |
+| `package-chart` | boolean | no | `false` | Check the chart, then upload `helm-image` and `helm-chart`; the orchestrator sets it for `helm` when `deploy-allowed` is `true` |
+| `helm-chart` | string | no | `''` | Needed with `package-chart` |
+| `helm-release` | string | no | `''` | Needed with `package-chart` |
+| `helm-namespace` | string | no | `''` | Needed with `package-chart` |
+| `deploy-environment` | string | no | `''` | Needed with `package-chart`; the input, or the mapped environment |
+
+### reusable-cd-kubernetes.yml inputs
+
+| Input | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `image` | string | yes | | Output of job `image` |
+| `image-sha256` | string | yes | | Output of job `image` |
+| `chart-sha256` | string | yes | | Output of job `image` |
+| `helm-release` | string | yes | | Orchestrator input of the same name |
+| `helm-namespace` | string | yes | | Orchestrator input of the same name |
+| `deploy-environment` | string | yes | | The input, or the mapped environment; an empty value skips the job |
+
 ## 4. Permissions
 
 Workflow-level default is `contents: read` everywhere.
@@ -302,11 +338,11 @@ Workflow-level default is `contents: read` everywhere.
 | `ci` | | read | | | |
 | `secrets` | | read | | | |
 | `security` | read | read | | | write |
-| `image` | | read | | | |
+| `image` / `image` | | read | | | |
 | `ghas-report` | | read | | | |
 | `dependencies` | read | read | | | write |
 | `cd` / `deploy` | read | read | write | | |
-| `cd-kubernetes` | read | read | | | |
+| `cd-kubernetes` / `deploy` | read | read | | | |
 
 | Job | Permissions |
 | --- | --- |
@@ -322,6 +358,12 @@ grants it.
 ## 5. Stage behavior
 
 ### initialization
+
+- **Runner:** GitHub-hosted
+- **Needs:** None
+- **Takes:** all validated inputs, source, pipeline files
+- **Gives:** `deploy-allowed`, `deploy-environment`
+- **What stops it:** an invalid input, file, mapping, or reference
 
 Steps run in this order and the first failure stops the run.
 
@@ -389,6 +431,12 @@ other refs need a full SHA. This repository's own workflows may not use
 
 ### ci
 
+- **Runner:** GitHub-hosted
+- **Needs:** `initialization`
+- **Takes:** source, runtime, commands
+- **Gives:** package, `artifact-sha256`
+- **What stops it:** a failed install, build, test, or packaging
+
 1. Validates `runtime`, versions, and build and test settings.
 2. Runs install, build, and test with `bash -euo pipefail -c`.
 3. If `artifact-path` is set, creates `package.tar.gz`, records its SHA-256, and
@@ -396,6 +444,14 @@ other refs need a full SHA. This repository's own workflows may not use
 
 Command inputs are executed as shell code. Set them only to fixed values in the
 caller. Never build them from event data such as titles or branch names.
+
+### security (all scans)
+
+- **Runner:** GitHub-hosted
+- **Needs:** `initialization`
+- **Takes:** source, CodeQL inputs, thresholds
+- **Gives:** `codeql-sarif`, `ghas-report`; `dependency-scan-results` on private repositories
+- **What stops it:** a secret, a finding at the threshold, or a scanner error
 
 ### secrets
 
@@ -434,43 +490,16 @@ Runs in parallel with `secrets` and `security`, on every event.
 Suppress a finding only with an `osv-scanner.toml` entry that states a reason
 and an expiry. Do not lower the threshold.
 
-### cd
-
-Runs only when `deploy-enabled` is true, `deploy-type` is `script`,
-`deploy-allowed` is `true`, the
-environment name (the input `deploy-environment`, or the mapped one) is not
-empty, `ci`, `security`, and `image` succeed, and the event is not
-`pull_request`, `pull_request_target`, or `schedule`. The name check stops `cd`
-from running without environment protection.
-
-1. Binds to the GitHub environment. One deployment per environment at a time.
-2. Requires `deploy-script` to be a tracked regular `.sh` file inside the
-   repository.
-3. `verify-package` downloads the package, verifies its SHA-256, and unpacks it.
-4. Runs the script with `ARTIFACT_PATH` set to the unpacked directory and
-   `DEPLOY_ENVIRONMENT` set to the environment name.
-
-No secrets are passed to CD. The script should use OIDC for credentials.
-
-Any failed step stops its job. Environment approval applies only if the
-environment is configured to require it.
-
-### cd-kubernetes
-
-Job `cd-kubernetes` (`Kubernetes Deployment Step`) has the same `needs` and
-condition as `cd`, except that `deploy-type` is `helm` and the repository is
-private. It runs on a self-hosted runner with the labels `self-hosted` and
-`minikube`, for at most 20 minutes, and does not check out the source.
-
-1. Binds to the GitHub environment. One deployment per environment at a time.
-2. `verify-package` downloads `helm-chart` and `helm-image`, verifies both
-   SHA-256 values from job `image`, and unpacks them.
-3. `helm-release` installs Helm (version and SHA-256 pinned), loads the image
-   into the minikube profile `minikube`, and runs `helm upgrade --install` with
-   `--kube-context minikube`, `--reset-values`, `--rollback-on-failure`,
-   `--wait`, and a 5-minute timeout. It runs no script from the application.
-
 ### image (orchestrator job)
+
+- **Runner:** GitHub-hosted
+- **Needs:** `initialization`, `ci`
+- **Takes:** source, build package, chart
+- **Gives:** image name, two SHA-256 values, `image-scan-results`; for `helm`,
+  `helm-image` and `helm-chart`
+- **What stops it:** a failed build, scan, package check, or chart check
+
+The job `image` calls `reusable-image-build.yml`, which holds the steps below.
 
 The job `image` (`Image Build Step`) has no job-level `if`. It waits for `ci`
 and is skipped only when `initialization` or `ci` did not succeed; `cd` and
@@ -497,6 +526,61 @@ too and never pushes to a registry.
 Without `image-from-artifact`, the job uses only the checkout, so it sees no
 build output. A Dockerfile that needs build output then must be multi-stage and
 build it inside the image.
+
+### cd
+
+- **Runner:** GitHub-hosted
+- **Needs:** `initialization`, `ci`, `security`, `image`
+- **Takes:** package, SHA-256, `deploy-script`
+- **Gives:** a deployment
+- **What stops it:** its condition, environment rules, a wrong SHA-256, or a script error
+
+Runs only when `deploy-enabled` is true, `deploy-type` is `script`,
+`deploy-allowed` is `true`, the
+environment name (the input `deploy-environment`, or the mapped one) is not
+empty, `ci`, `security`, and `image` succeed, and the event is not
+`pull_request`, `pull_request_target`, or `schedule`. The name check stops `cd`
+from running without environment protection.
+
+1. Binds to the GitHub environment. One deployment per environment at a time.
+2. Requires `deploy-script` to be a tracked regular `.sh` file inside the
+   repository.
+3. `verify-package` downloads the package, verifies its SHA-256, and unpacks it.
+4. Runs the script with `ARTIFACT_PATH` set to the unpacked directory and
+   `DEPLOY_ENVIRONMENT` set to the environment name.
+
+No secrets are passed to CD. The script should use OIDC for credentials.
+
+Any failed step stops its job. Environment approval applies only if the
+environment is configured to require it.
+
+### cd-kubernetes
+
+- **Runner:** Your VM
+- **Needs:** `initialization`, `ci`, `security`, `image`
+- **Takes:** `helm-chart`, `helm-image`, SHA-256 values
+- **Gives:** a Helm release
+- **What stops it:** either condition (the orchestrator's, or the second one in
+  `reusable-cd-kubernetes.yml`: a non-empty `deploy-environment`, a private
+  repository, and no `pull_request`, `pull_request_target`, or `schedule`
+  event), environment rules, a wrong SHA-256, or a release not ready in 5
+  minutes
+
+The job `cd-kubernetes` calls `reusable-cd-kubernetes.yml`, which holds the
+steps below.
+
+Job `cd-kubernetes` (`Kubernetes Deployment Step`) has the same `needs` and
+condition as `cd`, except that `deploy-type` is `helm` and the repository is
+private. It runs on a self-hosted runner with the labels `self-hosted` and
+`minikube`, for at most 20 minutes, and does not check out the source.
+
+1. Binds to the GitHub environment. One deployment per environment at a time.
+2. `verify-package` downloads `helm-chart` and `helm-image`, verifies both
+   SHA-256 values from job `image`, and unpacks them.
+3. `helm-release` installs Helm (version and SHA-256 pinned), loads the image
+   into the minikube profile `minikube`, and runs `helm upgrade --install` with
+   `--kube-context minikube`, `--reset-values`, `--rollback-on-failure`,
+   `--wait`, and a 5-minute timeout. It runs no script from the application.
 
 ### image (reusable-container.yml)
 
@@ -602,13 +686,13 @@ cannot be loaded fails the job.
 | Name | Produced by | Consumed by | Retention |
 | --- | --- | --- | --- |
 | `artifact-name` input | `ci` | `image` with `image-from-artifact`, `deploy` | 7 days |
-| `helm-image` | `image` in the orchestrator | `cd-kubernetes` | 1 day |
-| `helm-chart` | `image` in the orchestrator | `cd-kubernetes` | 1 day |
+| `helm-image` | `image` in `reusable-image-build.yml` | `cd-kubernetes` | 1 day |
+| `helm-chart` | `image` in `reusable-image-build.yml` | `cd-kubernetes` | 1 day |
 | `dependency-scan-results` | `dependencies`, private repositories only | People | 1 day |
 | `codeql-sarif` | `security` | `ghas-report` | 1 day |
 | `ghas-report` | `ghas-report` | People | 1 day |
 | `trivy-results` | `image` in `reusable-container.yml` | People | 1 day |
-| `image-scan-results` | `image` in the orchestrator | People | 1 day |
+| `image-scan-results` | `image` in `reusable-image-build.yml` | People | 1 day |
 
 On a public repository any signed-in user can download artifacts.
 `codeql-sarif`, `ghas-report`, `trivy-results`, and `image-scan-results` list
@@ -677,19 +761,38 @@ To deploy a Helm chart to minikube (`deploy-type: helm`):
    and `minikube`. Read the limits in section 8 first.
 
 Check names change when a caller moves to this version: `Security` is now
-`Secret scan` and `CodeQL scan`, and `Image Build Step` is new. Update the
-caller's required checks in its branch ruleset, or merges wait for checks that
-no longer exist.
+`Secret scan` and `CodeQL scan`, the image check is now
+`Image Build Step / Build and scan image`, and the Kubernetes check is now
+`Kubernetes Deployment Step / Kubernetes deployment`. Update the caller's
+required checks in its branch ruleset, or merges wait for checks that no longer
+exist.
 
 ## 8. Limits to know
 
-- The YAML check in the pipeline is `yamllint`: syntax and style, not workflow
-  semantics. `tests/test_policy.py` checks this repository's workflows, not an
-  application's.
+### General
+
 - `$/` action references need runner 2.336.0 or newer and are not available on
   GitHub Enterprise Server.
 - `scripts/check_caller.py` runs only when someone runs it; the pipeline does
   not check its own caller.
+- Direct pushes are blocked only by repository rulesets.
+- `codeql-sarif`, `ghas-report`, and `image-scan-results` are fixed artifact
+  names. Calling the orchestrator more than once in one run (matrix or
+  monorepo) is expected to collide.
+- The boilerplate is checked as files only. `ci.yml` does not run an
+  application made from it, and `scripts/check_caller.py` does not check the
+  files the application must supply.
+- The `container` boilerplate runs no tests and no CodeQL. Secret, dependency,
+  and image scans still run. Set `test-command` and `codeql-languages` when the
+  repository holds source code.
+- The `container` boilerplate cannot deploy as it is: deployment needs an
+  `artifact-path`.
+
+### Initialization
+
+- The YAML check in the pipeline is `yamllint`: syntax and style, not workflow
+  semantics. `tests/test_policy.py` checks this repository's workflows, not an
+  application's.
 - The reference check reads `.github/` and `test/` directories, and follows
   local actions from there. It does not read an action stored elsewhere that
   no checked file uses (for example one published for other repositories, or a
@@ -700,16 +803,22 @@ no longer exist.
   `environment`, `branchPatterns`, and `tagPatterns` are used, and only when
   `deploy-from-mapping` is true. `deployCommand`, `requiresApproval`,
   `provider`, and `target` are neither executed nor enforced.
-- `deploy-branches` matches exact refs only. Approvals for deployment come
-  only from the GitHub environment settings.
-- The mapping is read from the commit that is running, so whoever can change
-  it on a branch can change it for that run. Environment rules and the tag
-  ruleset are the real boundary. The check that a tag's commit is on the
-  default branch catches mistakes, not attackers.
-- A new tag on an old `main` commit deploys that old code.
-- A tag run builds the package again, so `production` does not get the exact
-  package that was tested in `staging`.
-- `ci.yml` does not exercise deployment, and does not test the `helm` path.
+
+### Security
+
+- CodeQL on a private repository needs a GitHub code security license.
+- OSV-Scanner only reads manifests and lockfiles it recognizes. A repository
+  without one gets no dependency scan, only a notice.
+- On pull requests the OSV gate reports only, so a newly disclosed
+  vulnerability in an unchanged dependency does not block unrelated work.
+  The next push or weekly schedule enforces it.
+- A vulnerability with no CVSS score and no severity label blocks the
+  pipeline.
+- `dependency-review-action` needs the dependency graph, which is on by default
+  for public repositories.
+
+### Image
+
 - When `ci` fails, `image` is skipped, and a skipped required check counts as
   passed. A ruleset must require the build job too.
 - The chart check rejects the words `lookup`, `Capabilities`, `IsInstall`,
@@ -722,6 +831,27 @@ no longer exist.
 - The word filter catches mistakes, not a deliberate bypass, because the
   deployment renders the chart again. Images under other keys, such as
   `containerImage`, are not checked.
+- SBOM and artifact provenance are not implemented, for packages or images.
+- The self-test image has no packages, so it does not test a Trivy finding.
+
+### Deployment
+
+- `deploy-branches` matches exact refs only. Approvals for deployment come
+  only from the GitHub environment settings.
+- The mapping is read from the commit that is running, so whoever can change
+  it on a branch can change it for that run. Environment rules and the tag
+  ruleset are the real boundary. The check that a tag's commit is on the
+  default branch catches mistakes, not attackers.
+- A new tag on an old `main` commit deploys that old code.
+- A tag run builds the package again, so `production` does not get the exact
+  package that was tested in `staging`.
+- `ci.yml` does not exercise deployment, and does not test the `helm` path.
+- The weekly schedule in the caller boilerplate runs every check but never
+  deploys.
+- An approval that outlasts the 7-day retention leaves no package to deploy.
+
+### Kubernetes deployment
+
 - It is not verified that a `schedule` event carries `repository.private`.
   Without it, a scheduled `helm` run fails in `initialization`, and a private
   `script` caller still uploads OSV results to code scanning. Neither deploys.
@@ -733,15 +863,13 @@ no longer exist.
   version 2.336.0 or newer.
 - Never attach the runner to a public repository, and remove it before the
   repository becomes public.
-- The weekly schedule in the caller boilerplate runs every check but never
-  deploys.
-- Direct pushes are blocked only by repository rulesets.
-- `codeql-sarif`, `ghas-report`, and `image-scan-results` are fixed artifact
-  names. Calling the orchestrator more than once in one run (matrix or
-  monorepo) is expected to collide.
-- An approval that outlasts the 7-day retention leaves no package to deploy.
-- CodeQL on a private repository needs a GitHub code security license.
-- SBOM and artifact provenance are not implemented, for packages or images.
+- A direct call to `reusable-cd-kubernetes.yml` skips the orchestrator's ref
+  guard, scans, and chart check. Only its own conditions (a non-empty
+  `deploy-environment`, a private repository, and no pull request or schedule),
+  the SHA-256 checks, and the environment rules still apply.
+
+### Container image publishing
+
 - `trivy-results` is a fixed artifact name: one `reusable-container.yml` call
   per run.
 - Image pushes reuse tags: the ref-name tag moves to the newest commit. Pull
@@ -750,16 +878,9 @@ no longer exist.
   `ci.yml`.
 - `reusable-container.yml` builds and scans again before it pushes, so the
   pushed image is not the one the orchestrator's `image` job built.
-- The self-test image has no packages, so it does not test a Trivy finding.
-- OSV-Scanner only reads manifests and lockfiles it recognizes. A repository
-  without one gets no dependency scan, only a notice.
-- On pull requests the OSV gate reports only, so a newly disclosed
-  vulnerability in an unchanged dependency does not block unrelated work.
-  The next push or weekly schedule enforces it.
-- A vulnerability with no CVSS score and no severity label blocks the
-  pipeline.
-- `dependency-review-action` needs the dependency graph, which is on by default
-  for public repositories.
+
+### Cleanup
+
 - Run cleanup deletion is permanent. It removes the logs and artifacts of a
   run, including the scan reports of earlier commits. A failed scan's evidence
   can be gone the next day without a later passing run. Code scanning alerts
@@ -794,18 +915,13 @@ no longer exist.
   forks, and other events lose their logs and artifacts, including scan,
   deployment, and release evidence. Set it only where that history is not
   needed.
+
+### Pipeline Gate
+
 - The job list of `Pipeline Gate` is information only. `Changelog updated` is
   listed, but the gate does not require it, so its failure does not fail the
   gate. The list reads the API, which can show a finished job as still running
   for a few seconds.
-- The boilerplate is checked as files only. `ci.yml` does not run an
-  application made from it, and `scripts/check_caller.py` does not check the
-  files the application must supply.
-- The `container` boilerplate runs no tests and no CodeQL. Secret, dependency,
-  and image scans still run. Set `test-command` and `codeql-languages` when the
-  repository holds source code.
-- The `container` boilerplate cannot deploy as it is: deployment needs an
-  `artifact-path`.
 
 ### Exception: callers may use @main
 
@@ -834,9 +950,9 @@ OIDC claim `job_workflow_ref` sees `@refs/heads/main` for these callers.
    call, the caller boilerplate, and `ci.yml`. Update section 4.
 4. Update this guide and `CHANGELOG.md` in the same change.
 5. Run `python -m unittest discover -s tests -v`. `tests/test_policy.py`
-   fails when sections 3 and 4 drift from the workflows, and on unpinned
-   references, `${{ }}` in `run`, missing timeouts, broad permissions, or a
-   loosened gate default. On
+   fails when sections 3 and 4 or the section 2 flow drift from the workflows,
+   and on unpinned references, `${{ }}` in `run`, missing timeouts, broad
+   permissions, or a loosened gate default. On
    pull requests, `ci.yml` also fails when `CHANGELOG.md` is unchanged.
 6. Merge by pull request. `@main` callers get the change on their next run,
    with no step of their own. A new required input, a new permission, a renamed

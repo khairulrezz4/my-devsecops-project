@@ -25,6 +25,8 @@ CLEANUP_BOILERPLATE = ROOT / ".github/boilerplate/cleanup_dso.yaml"
 CLEANUP_CALLER = ROOT / ".github/workflows/cleanup.yml"
 BOILERPLATE_FILES = sorted((ROOT / ".github/boilerplate").rglob("*.y*ml"))
 ORCHESTRATOR = ROOT / ".github/workflows/DEVSECOPS_WORKFLOW_MAIN.yml"
+IMAGE_BUILD = ROOT / ".github/workflows/reusable-image-build.yml"
+KUBERNETES = ROOT / ".github/workflows/reusable-cd-kubernetes.yml"
 GUIDE = ROOT / check_docs.GUIDE
 FORBIDDEN_SHELL = re.compile(r"\|\|\s*true\b|\beval\s|\|\s*(?:ba)?sh\b(?!a)")
 
@@ -61,6 +63,36 @@ def declared_inputs(path):
         name: (spec["type"], "" if spec.get("default") in (None, "") else str(spec["default"]).lower())
         for name, spec in inputs.items()
     }
+
+
+def as_list(value):
+    return [value] if isinstance(value, str) else list(value)
+
+
+def runner_labels(job):
+    """Return the runs-on labels of a job, or of every job behind its ./ call."""
+    if "uses" in job:
+        called = load(ROOT / job["uses"])["jobs"].values()
+        return set().union(*(runner_labels(item) for item in called))
+    return {tuple(as_list(job["runs-on"]))}
+
+
+def guide_flow(text):
+    """Return the table rows, boxed jobs, and arrows of the guide's flow section."""
+    rows = [[re.findall(r"`([^`]+)`", cell) for cell in line.strip("|").split("|")] for line in text.splitlines() if line.startswith("| `")]
+    boxes, edges, box = [], [], None
+    for line in map(str.strip, text.partition("```mermaid\n")[2].partition("```")[0].splitlines()):
+        if match := re.fullmatch(r'subgraph \w+\["([^"]+)"\]', line):
+            box = match[1]
+        elif line == "end":
+            box = None
+        elif match := re.fullmatch(r'([\w-]+)\["[^"]*"\]', line):
+            boxes.append((match[1], box))
+        elif match := re.fullmatch(r"([\w-]+) --> ([\w-]+)", line):
+            edges.append((match[1], match[2]))
+        elif line != "flowchart TD":
+            raise ValueError(f"unexpected diagram line: {line}")
+    return sorted([*row[:3], sorted(row[3])] for row in rows), sorted(boxes), sorted(edges)
 
 
 class WorkflowPolicyTests(unittest.TestCase):
@@ -143,6 +175,12 @@ class GateDefaultTests(unittest.TestCase):
         ".github/workflows/reusable-security.yml": {
             "codeql-severity-threshold": "7.0",
             "dependency-severity-threshold": "high",
+        },
+        ".github/workflows/reusable-image-build.yml": {
+            "image-severity-threshold": "high",
+            "image-ignore-unfixed": False,
+            "image-from-artifact": False,
+            "package-chart": False,
         },
         ".github/workflows/reusable-container.yml": {
             "severity-threshold": "high",
@@ -258,9 +296,55 @@ class GuidePolicyTests(unittest.TestCase):
             ("### reusable-container.yml inputs", ROOT / ".github/workflows/reusable-container.yml"),
             ("### reusable-release.yml inputs", ROOT / ".github/workflows/reusable-release.yml"),
             ("### reusable-cleanup.yml inputs", ROOT / ".github/workflows/reusable-cleanup.yml"),
+            ("### reusable-image-build.yml inputs", IMAGE_BUILD),
+            ("### reusable-cd-kubernetes.yml inputs", KUBERNETES),
         ):
             with self.subTest(heading):
                 self.assertEqual(guide_inputs(heading), declared_inputs(workflow))
+
+
+class GuideFlowTests(unittest.TestCase):
+    BOXES = {("ubuntu-latest",): "GitHub-hosted runner", ("self-hosted", "minikube"): "Your VM"}
+
+    def setUp(self):
+        rows, boxes, edges = [], [], []
+        jobs = load(ORCHESTRATOR)["jobs"]
+
+        def upstream(name):
+            direct = as_list(jobs[name].get("needs", []))
+            return set(direct).union(*(upstream(item) for item in direct))
+
+        for name, job in jobs.items():
+            labels = runner_labels(job)
+            self.assertEqual(len(labels), 1, name)
+            label = labels.pop()
+            needs = sorted(as_list(job.get("needs", [])))
+            rows.append([[name], [Path(job.get("uses", ORCHESTRATOR.name)).name], list(label), needs])
+            boxes.append((name, self.BOXES[label]))
+            # The diagram omits an arrow that another direct need already implies.
+            implied = set().union(*(upstream(item) for item in needs))
+            edges += [(source, name) for source in needs if source not in implied]
+        self.expected = (sorted(rows), sorted(boxes), sorted(edges))
+
+    def test_flow_matches_workflows(self):
+        self.assertEqual(guide_flow(section("### Pipeline flow")), self.expected)
+
+    def test_wrong_flow_is_detected(self):
+        text = section("### Pipeline flow")
+        for old, new in (
+            ("`self-hosted`, `minikube` |", "`ubuntu-latest` |"),
+            ("ci --> image", "initialization --> image"),
+            ("ci --> image", "ci --> image\n    initialization --> image"),
+            ("`reusable-image-build.yml`", "`reusable-container.yml`"),
+            ('VM["Your VM"]', 'VM["GitHub-hosted runner"]'),
+            (
+                "`reusable-image-build.yml` | `ubuntu-latest` | `initialization`, `ci` |",
+                "`reusable-image-build.yml` | `ubuntu-latest` | `initialization` |",
+            ),
+        ):
+            with self.subTest(old):
+                self.assertIn(old, text)
+                self.assertNotEqual(guide_flow(text.replace(old, new, 1)), self.expected)
 
 
 class PipelineShapeTests(unittest.TestCase):
@@ -297,7 +381,47 @@ class PipelineShapeTests(unittest.TestCase):
         image = jobs["image"]
         self.assertEqual(image["permissions"], {"contents": "read"})
         self.assertNotIn("if", image)
-        results = [s["with"]["results-artifact"] for s in image["steps"] if "with" in s and "results-artifact" in s["with"]]
+        self.assertEqual(image["uses"], "./.github/workflows/reusable-image-build.yml")
+        # Exact: a dropped pass-through would replace a caller's stricter value with the default.
+        self.assertEqual(
+            image["with"],
+            {
+                **{
+                    name: f"${{{{ inputs['{name}'] }}}}"
+                    for name in (
+                        "image-context",
+                        "image-severity-threshold",
+                        "image-ignore-unfixed",
+                        "image-from-artifact",
+                        "artifact-name",
+                        "helm-chart",
+                        "helm-release",
+                        "helm-namespace",
+                    )
+                },
+                "artifact-sha256": "${{ needs.ci.outputs['artifact-sha256'] }}",
+                "package-chart": "${{ inputs['deploy-type'] == 'helm' && needs.initialization.outputs['deploy-allowed'] == 'true' }}",
+                "deploy-environment": "${{ inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment'] }}",
+            },
+        )
+        called = load(IMAGE_BUILD)["jobs"]
+        self.assertEqual(set(called), {"image"})
+        build = called["image"]
+        self.assertNotIn("if", build)
+        self.assertEqual(build["runs-on"], "ubuntu-latest")
+        self.assertEqual(build["permissions"], {"contents": "read"})
+        self.assertEqual(
+            build["outputs"],
+            {
+                "image": "${{ env.LOCAL_IMAGE }}",
+                "image-sha256": "${{ steps.image-package.outputs.sha256 }}",
+                "chart-sha256": "${{ steps.chart-package.outputs.sha256 }}",
+            },
+        )
+        scan = next(step for step in build["steps"] if step["name"] == "Build and scan image")["with"]
+        self.assertEqual(scan["severity-threshold"], "${{ inputs['image-severity-threshold'] }}")
+        self.assertEqual(scan["ignore-unfixed"], "${{ inputs['image-ignore-unfixed'] }}")
+        results = [s["with"]["results-artifact"] for s in build["steps"] if "with" in s and "results-artifact" in s["with"]]
         default = load(ROOT / ".github/actions/build-scan-image/action.yml")["inputs"]["results-artifact"]["default"]
         self.assertEqual(len(results), 1)
         self.assertNotEqual(results[0], default)
@@ -338,20 +462,50 @@ class PipelineShapeTests(unittest.TestCase):
         for word in ("success()", "always()", "failure()", "cancelled()"):
             self.assertNotIn(word, condition)
         self.assertEqual(job["needs"], jobs["cd"]["needs"])
-        self.assertEqual(job["runs-on"], ["self-hosted", "minikube"])
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
-        self.assertFalse(job["concurrency"]["cancel-in-progress"])
-        self.assertFalse(any("checkout" in step["uses"] for step in job["steps"]))
+        self.assertEqual(job["uses"], "./.github/workflows/reusable-cd-kubernetes.yml")
+        environment = "${{ inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment'] }}"
+        self.assertEqual(
+            job["with"],
+            {
+                "image": "${{ needs.image.outputs.image }}",
+                "image-sha256": "${{ needs.image.outputs['image-sha256'] }}",
+                "chart-sha256": "${{ needs.image.outputs['chart-sha256'] }}",
+                "helm-release": "${{ inputs['helm-release'] }}",
+                "helm-namespace": "${{ inputs['helm-namespace'] }}",
+                "deploy-environment": environment,
+            },
+        )
+        called = load(KUBERNETES)["jobs"]
+        self.assertEqual(set(called), {"deploy"})
+        deploy = called["deploy"]
+        self.assertEqual(
+            " ".join(deploy["if"].split()),
+            "inputs['deploy-environment'] != '' && github.event.repository.private == true && "
+            "github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && "
+            "github.event_name != 'schedule'",
+        )
+        self.assertEqual(deploy["runs-on"], ["self-hosted", "minikube"])
+        self.assertEqual(deploy["permissions"], {"actions": "read", "contents": "read"})
+        self.assertEqual(deploy["timeout-minutes"], 20)
+        self.assertEqual(deploy["environment"], "${{ inputs['deploy-environment'] }}")
+        self.assertEqual(deploy["concurrency"], {"group": "deploy-${{ inputs['deploy-environment'] }}", "cancel-in-progress": False})
+        self.assertFalse(any("checkout" in step["uses"] for step in deploy["steps"]))
         for path in WORKFLOWS + BOILERPLATE_FILES:
             for name, other in load(path)["jobs"].items():
-                if (path, name) != (ORCHESTRATOR, "cd-kubernetes"):
+                if (path, name) != (KUBERNETES, "deploy"):
                     with self.subTest(f"{path.name}:{name}"):
                         self.assertNotIn("self-hosted", str(other.get("runs-on", "")))
 
     def test_chart_is_checked_after_the_scan_and_before_any_upload(self):
-        names = [step["name"] for step in load(ORCHESTRATOR)["jobs"]["image"]["steps"]]
+        steps_of_image = load(IMAGE_BUILD)["jobs"]["image"]["steps"]
+        names = [step["name"] for step in steps_of_image]
         order = ["Build and scan image", "Render and check chart", "Upload scanned image", "Upload checked chart"]
         self.assertEqual([name for name in names if name in order], order)
+        conditions = {step["name"]: step.get("if") for step in steps_of_image}
+        for name in ("Set up Python for the chart check", *order[1:]):
+            with self.subTest(name):
+                self.assertEqual(conditions[name], "inputs['package-chart']")
 
     def test_private_repositories_keep_the_dependency_gate(self):
         steps_by_name = {step["name"]: step for step in load(ROOT / ".github/actions/dependency-scan/action.yml")["runs"]["steps"]}

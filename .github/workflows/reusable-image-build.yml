@@ -1,0 +1,154 @@
+---
+name: Reusable image build
+
+on:
+  workflow_call:
+    inputs:
+      image-context:
+        description: Docker build context with a tracked Dockerfile, relative to the repository root. Empty builds no image
+        required: false
+        type: string
+        default: ''
+      image-severity-threshold:
+        description: 'Fail on image vulnerabilities at or above: low, medium, high, or critical'
+        required: false
+        type: string
+        default: high
+      image-ignore-unfixed:
+        description: Pass the Trivy gate when every finding has no released fix; findings stay in image-scan-results
+        required: false
+        type: boolean
+        default: false
+      image-from-artifact:
+        description: Unpack the build package into <image-context>/package before the image build
+        required: false
+        type: boolean
+        default: false
+      artifact-name:
+        description: Name of the build artifact
+        required: false
+        type: string
+        default: build-artifact
+      artifact-sha256:
+        description: SHA-256 of the build package; needed with image-from-artifact
+        required: false
+        type: string
+        default: ''
+      package-chart:
+        description: Check the chart, then upload the scanned image and the chart
+        required: false
+        type: boolean
+        default: false
+      helm-chart:
+        description: Tracked chart directory; needed with package-chart
+        required: false
+        type: string
+        default: ''
+      helm-release:
+        description: Helm release name; needed with package-chart
+        required: false
+        type: string
+        default: ''
+      helm-namespace:
+        description: Existing namespace; needed with package-chart
+        required: false
+        type: string
+        default: ''
+      deploy-environment:
+        description: Environment whose chart values are checked; needed with package-chart
+        required: false
+        type: string
+        default: ''
+    outputs:
+      image:
+        description: Local tag of the built image
+        value: ${{ jobs.image.outputs['image'] }}
+      image-sha256:
+        description: SHA-256 of the uploaded image package, empty without package-chart
+        value: ${{ jobs.image.outputs['image-sha256'] }}
+      chart-sha256:
+        description: SHA-256 of the uploaded chart package, empty without package-chart
+        value: ${{ jobs.image.outputs['chart-sha256'] }}
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build and scan image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      LOCAL_IMAGE: pipeline.invalid/image:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      image: ${{ env.LOCAL_IMAGE }}
+      image-sha256: ${{ steps.image-package.outputs.sha256 }}
+      chart-sha256: ${{ steps.chart-package.outputs.sha256 }}
+    steps:
+      - name: Report that no image is configured
+        if: inputs['image-context'] == ''
+        shell: bash
+        run: echo "::notice::No image-context is set; no image was built."
+
+      - name: Check out source
+        if: inputs['image-context'] != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify build package
+        if: inputs['image-from-artifact']
+        uses: $/.github/actions/verify-package
+        with:
+          artifact-name: ${{ inputs['artifact-name'] }}
+          artifact-sha256: ${{ inputs['artifact-sha256'] }}
+
+      - name: Build and scan image
+        if: inputs['image-context'] != ''
+        uses: $/.github/actions/build-scan-image
+        with:
+          context: ${{ inputs['image-context'] }}
+          image-name: image
+          severity-threshold: ${{ inputs['image-severity-threshold'] }}
+          ignore-unfixed: ${{ inputs['image-ignore-unfixed'] }}
+          local-tag: ${{ env.LOCAL_IMAGE }}
+          results-artifact: image-scan-results
+          package-path: ${{ inputs['image-from-artifact'] && format('{0}/artifact', runner.temp) || '' }}
+
+      - name: Set up Python for the chart check
+        if: inputs['package-chart']
+        uses: $/.github/actions/setup-runtime
+        with:
+          runtime: python
+          runtime-version: '3.12'
+
+      - name: Render and check chart
+        if: inputs['package-chart']
+        uses: $/.github/actions/helm-release
+        with:
+          mode: render
+          chart: ${{ github.workspace }}/${{ inputs['helm-chart'] }}
+          image: ${{ env.LOCAL_IMAGE }}
+          helm-release: ${{ inputs['helm-release'] }}
+          helm-namespace: ${{ inputs['helm-namespace'] }}
+          deploy-environment: ${{ inputs['deploy-environment'] }}
+
+      - name: Upload scanned image
+        id: image-package
+        if: inputs['package-chart']
+        uses: $/.github/actions/package-artifact
+        with:
+          artifact-path: ${{ runner.temp }}/image.tar
+          artifact-name: helm-image
+          retention-days: '1'
+
+      - name: Upload checked chart
+        id: chart-package
+        if: inputs['package-chart']
+        uses: $/.github/actions/package-artifact
+        with:
+          artifact-path: ${{ inputs['helm-chart'] }}
+          artifact-name: helm-chart
+          retention-days: '1'
