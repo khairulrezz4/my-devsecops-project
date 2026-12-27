@@ -1,0 +1,79 @@
+---
+name: Reusable Kubernetes CD
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Local tag of the scanned image
+        required: true
+        type: string
+      image-sha256:
+        description: SHA-256 of the helm-image package
+        required: true
+        type: string
+      chart-sha256:
+        description: SHA-256 of the helm-chart package
+        required: true
+        type: string
+      helm-release:
+        description: Helm release name
+        required: true
+        type: string
+      helm-namespace:
+        description: Existing namespace
+        required: true
+        type: string
+      deploy-environment:
+        description: Protected GitHub environment name
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Kubernetes deployment
+    # The orchestrator checks this too; a direct caller would skip that check.
+    if: >-
+      inputs['deploy-environment'] != '' &&
+      github.event.repository.private == true &&
+      github.event_name != 'pull_request' &&
+      github.event_name != 'pull_request_target' &&
+      github.event_name != 'schedule'
+    runs-on:
+      - self-hosted
+      - minikube
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    environment: ${{ inputs['deploy-environment'] }}
+    concurrency:
+      group: deploy-${{ inputs['deploy-environment'] }}
+      cancel-in-progress: false
+    steps:
+      - name: Verify chart package
+        uses: $/.github/actions/verify-package
+        with:
+          artifact-name: helm-chart
+          artifact-sha256: ${{ inputs['chart-sha256'] }}
+          directory: helm-chart
+
+      - name: Verify image package
+        uses: $/.github/actions/verify-package
+        with:
+          artifact-name: helm-image
+          artifact-sha256: ${{ inputs['image-sha256'] }}
+          directory: helm-image
+
+      - name: Deploy chart to minikube
+        uses: $/.github/actions/helm-release
+        with:
+          mode: deploy
+          chart: ${{ runner.temp }}/helm-chart
+          image: ${{ inputs['image'] }}
+          helm-release: ${{ inputs['helm-release'] }}
+          helm-namespace: ${{ inputs['helm-namespace'] }}
+          deploy-environment: ${{ inputs['deploy-environment'] }}
