@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import combinations
 from pathlib import Path
 from unittest import mock
 
@@ -55,17 +56,31 @@ class ActionTestCase(unittest.TestCase):
         )
         return done.returncode, done.stdout + done.stderr
 
+    def git(self, *args, cwd=None):
+        command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args]
+        return subprocess.run(command, cwd=cwd or self.work, check=True, capture_output=True, text=True).stdout.strip()
+
+    def link(self, target, name):
+        # winsymlinks:lnk lets Git Bash create a link without Windows privileges; Linux ignores it.
+        code, log = self.bash_run(
+            'ln -sT -- "$TARGET" "$NAME" && [[ -L "$NAME" ]]', TARGET=target, NAME=name, MSYS="winsymlinks:lnk"
+        )
+        self.assertEqual(code, 0, log)
+
 
 class ValidateDeployTypeTests(ActionTestCase):
     SCRIPT = run_block("validate-deploy-type", "Validate deployment type inputs")
+    SHARED = {"HELM_CHART_REPOSITORY": "owner/charts", "HELM_CHART_REF": "a" * 40, "HELM_VALUES": "deploy/values.yaml"}
 
     def setUp(self):
         super().setUp()
         self.write("chart/Chart.yaml")
         self.write("chart/values/staging.yaml")
+        self.write("deploy/values.yaml")
         subprocess.run(["git", "init", "-q"], cwd=self.work, check=True, capture_output=True)
-        subprocess.run(["git", "add", "chart"], cwd=self.work, check=True, capture_output=True)
+        subprocess.run(["git", "add", "chart", "deploy"], cwd=self.work, check=True, capture_output=True)
         self.write("untracked/Chart.yaml")
+        self.write("untracked/values.yaml")
 
     def validate(self, **overrides):
         values = {
@@ -78,6 +93,9 @@ class ValidateDeployTypeTests(ActionTestCase):
             "HELM_CHART": "chart",
             "HELM_RELEASE": "web",
             "HELM_NAMESPACE": "web-ns",
+            "HELM_CHART_REPOSITORY": "",
+            "HELM_CHART_REF": "",
+            "HELM_VALUES": "",
             "PRIVATE": "true",
             **overrides,
         }
@@ -131,6 +149,45 @@ class ValidateDeployTypeTests(ActionTestCase):
         for fragment, overrides in cases:
             with self.subTest(**overrides):
                 self.assertFails(fragment, **overrides)
+
+    def test_shared_chart_needs_no_local_chart(self):
+        for environment in ("staging", "production", ""):
+            with self.subTest(environment):
+                self.assertPasses(**self.SHARED, HELM_CHART="charts/app", DEPLOY_ENVIRONMENT=environment)
+        self.assertFails("only letters", **self.SHARED, HELM_CHART="charts/app", DEPLOY_ENVIRONMENT="a/b")
+        self.assertFails("private repository", **self.SHARED, HELM_CHART="charts/app", PRIVATE="false")
+
+    def test_shared_chart_inputs_must_be_set_together(self):
+        for count in (1, 2):
+            for keys in combinations(self.SHARED, count):
+                for deploy_type in ("helm", "script"):
+                    with self.subTest(keys=keys, deploy_type=deploy_type):
+                        self.assertFails("must be set together", DEPLOY_TYPE=deploy_type, **{key: self.SHARED[key] for key in keys})
+
+    def test_invalid_shared_chart_inputs_fail(self):
+        cases = {
+            "HELM_CHART_REPOSITORY": ("helm-chart-repository must be", ("a", "a/b/c", "../b", "a/..", "a/.", "/b", "a/")),
+            "HELM_CHART_REF": ("helm-chart-ref must be", ("main", "a" * 39, "a" * 41, "A" * 40)),
+            "HELM_VALUES": (
+                "helm-values must be",
+                ("untracked/values.yaml", "deploy/none.yaml", "deploy", "/deploy/values.yaml", "deploy/../deploy/values.yaml"),
+            ),
+        }
+        for key, (fragment, values) in cases.items():
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    self.assertFails(fragment, **{**self.SHARED, key: value})
+
+    def test_shared_values_file_must_not_be_a_link(self):
+        # Tracked as a regular file, so only the link check can reject it.
+        (self.work / "deploy/values.yaml").unlink()
+        self.link("../untracked/values.yaml", "deploy/values.yaml")
+        self.assertFails("helm-values must be", **self.SHARED)
+
+    def test_existing_shared_chart_path_fails(self):
+        self.write(".shared-chart/a.txt")
+        self.assertFails(".shared-chart must not exist", **self.SHARED)
+        self.assertPasses()
 
 
 class ChartGateTests(ActionTestCase):
@@ -235,6 +292,95 @@ class ChartGateTests(ActionTestCase):
         with mock.patch.object(Path, "is_symlink", autospec=True, side_effect=lambda path: path.name == "Chart.yaml"):
             errors = chart_gate.check_chart(self.work / "chart")
         self.assertEqual(errors, ["chart file is a symlink: 'Chart.yaml'"])
+
+
+class AddChartValuesTests(ActionTestCase):
+    SCRIPT = run_block("add-chart-values", "Add application values")
+
+    def setUp(self):
+        super().setUp()
+        self.shared = self.work / ".shared-chart"
+        self.write(".shared-chart/charts/app/Chart.yaml", "name: app\n")
+        self.git("init", "-q", cwd=self.shared)
+        self.git("add", "charts", cwd=self.shared)
+        self.git("commit", "-q", "-m", "chart", cwd=self.shared)
+        self.ref = self.git("rev-parse", "HEAD", cwd=self.shared)
+        self.write("deploy/values.yaml", "containerPort: 5000\n")
+        self.git("init", "-q")
+        self.git("add", "deploy")
+        self.write("untracked.yaml")
+
+    def add(self, **overrides):
+        values = {
+            "CHART": ".shared-chart/charts/app",
+            "REF": self.ref,
+            "VALUES": "deploy/values.yaml",
+            "ENVIRONMENT": "staging",
+            **overrides,
+        }
+        return self.bash_run(self.SCRIPT, **values)
+
+    def assertFailsUnchanged(self, fragment, **overrides):
+        before = sorted(self.work.rglob("*"))
+        code, log = self.add(**overrides)
+        self.assertNotEqual(code, 0, log)
+        self.assertIn(fragment, log)
+        self.assertEqual(sorted(self.work.rglob("*")), before)
+
+    def test_values_are_added_and_git_data_is_removed(self):
+        code, log = self.add()
+        self.assertEqual(code, 0, log)
+        added = self.shared / "charts/app/values/staging.yaml"
+        self.assertEqual(added.read_text(encoding="utf-8"), "containerPort: 5000\n")
+        self.assertFalse((self.shared / ".git").exists())
+
+    def test_chart_at_the_repository_root(self):
+        self.write(".shared-chart/Chart.yaml", "name: app\n")
+        code, log = self.add(CHART=".shared-chart/.")
+        self.assertEqual(code, 0, log)
+        self.assertTrue((self.shared / "values/staging.yaml").is_file())
+        self.assertFalse((self.shared / ".git").exists())
+
+    def test_missing_chart_fails(self):
+        self.assertFailsUnchanged("Chart.yaml", CHART=".shared-chart/charts/none")
+
+    def test_existing_values_file_or_directory_fails(self):
+        values = self.write(".shared-chart/charts/app/values")
+        self.assertFailsUnchanged("already has")
+        values.unlink()
+        self.write(".shared-chart/charts/app/values/other.yaml")
+        self.assertFailsUnchanged("already has")
+
+    def test_links_fail_and_nothing_is_written_outside(self):
+        self.write("outside/Chart.yaml")
+        self.link("../../../outside", ".shared-chart/charts/app/values")
+        self.assertFailsUnchanged("symbolic link")
+
+    def test_linked_chart_directory_fails(self):
+        self.write("outside/Chart.yaml")
+        self.link("../outside", ".shared-chart/linked")
+        self.assertFailsUnchanged("symbolic link", CHART=".shared-chart/linked")
+
+    def test_another_commit_fails(self):
+        for ref in ("", "main", "0" * 40):
+            with self.subTest(ref):
+                self.assertFailsUnchanged("helm-chart-ref", REF=ref)
+
+    def test_invalid_inputs_fail(self):
+        cases = [
+            ("helm-chart must", {"CHART": "deploy"}),
+            ("helm-chart must", {"CHART": ".shared-chart/../deploy"}),
+            ("helm-chart must", {"CHART": ".shared-chart/"}),
+            ("deploy-environment", {"ENVIRONMENT": ""}),
+            ("deploy-environment", {"ENVIRONMENT": "a/b"}),
+            ("helm-values must", {"VALUES": ""}),
+            ("helm-values must", {"VALUES": "untracked.yaml"}),
+            ("helm-values must", {"VALUES": "deploy"}),
+            ("helm-values must", {"VALUES": "deploy/../deploy/values.yaml"}),
+        ]
+        for fragment, overrides in cases:
+            with self.subTest(**overrides):
+                self.assertFailsUnchanged(fragment, **overrides)
 
 
 class HelmReleaseTests(ActionTestCase):

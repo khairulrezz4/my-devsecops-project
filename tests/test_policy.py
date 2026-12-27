@@ -395,6 +395,9 @@ class PipelineShapeTests(unittest.TestCase):
                         "image-from-artifact",
                         "artifact-name",
                         "helm-chart",
+                        "helm-chart-repository",
+                        "helm-chart-ref",
+                        "helm-values",
                         "helm-release",
                         "helm-namespace",
                     )
@@ -500,12 +503,48 @@ class PipelineShapeTests(unittest.TestCase):
     def test_chart_is_checked_after_the_scan_and_before_any_upload(self):
         steps_of_image = load(IMAGE_BUILD)["jobs"]["image"]["steps"]
         names = [step["name"] for step in steps_of_image]
-        order = ["Build and scan image", "Render and check chart", "Upload scanned image", "Upload checked chart"]
+        shared = ["Fetch shared chart", "Add application values"]
+        checked = ["Render and check chart", "Upload scanned image", "Upload checked chart"]
+        order = ["Build and scan image", *shared, *checked]
         self.assertEqual([name for name in names if name in order], order)
         conditions = {step["name"]: step.get("if") for step in steps_of_image}
-        for name in ("Set up Python for the chart check", *order[1:]):
+        for name in ("Set up Python for the chart check", *checked):
             with self.subTest(name):
                 self.assertEqual(conditions[name], "inputs['package-chart']")
+        for name in shared:
+            with self.subTest(name):
+                self.assertEqual(conditions[name], "inputs['package-chart'] && inputs['helm-chart-repository'] != ''")
+
+    def test_shared_chart_is_pinned_and_the_checked_chart_is_uploaded(self):
+        job = load(IMAGE_BUILD)["jobs"]["image"]
+        by_name = {step["name"]: step for step in job["steps"]}
+        self.assertEqual(
+            job["env"]["CHART_PATH"],
+            "${{ inputs['helm-chart-repository'] != '' && format('.shared-chart/{0}', inputs['helm-chart']) || inputs['helm-chart'] }}",
+        )
+        fetch = by_name["Fetch shared chart"]
+        self.assertEqual(fetch["uses"], by_name["Check out source"]["uses"])
+        # Exact: no token input, and no credential left on disk.
+        self.assertEqual(
+            fetch["with"],
+            {
+                "repository": "${{ inputs['helm-chart-repository'] }}",
+                "ref": "${{ inputs['helm-chart-ref'] }}",
+                "path": ".shared-chart",
+                "persist-credentials": False,
+            },
+        )
+        self.assertEqual(
+            by_name["Add application values"]["with"],
+            {
+                "chart": "${{ env.CHART_PATH }}",
+                "ref": "${{ inputs['helm-chart-ref'] }}",
+                "values": "${{ inputs['helm-values'] }}",
+                "deploy-environment": "${{ inputs['deploy-environment'] }}",
+            },
+        )
+        self.assertEqual(by_name["Render and check chart"]["with"]["chart"], "${{ github.workspace }}/${{ env.CHART_PATH }}")
+        self.assertEqual(by_name["Upload checked chart"]["with"]["artifact-path"], "${{ env.CHART_PATH }}")
 
     def test_private_repositories_keep_the_dependency_gate(self):
         steps_by_name = {step["name"]: step for step in load(ROOT / ".github/actions/dependency-scan/action.yml")["runs"]["steps"]}

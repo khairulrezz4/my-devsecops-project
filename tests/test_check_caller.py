@@ -3,6 +3,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import combinations
 from pathlib import Path
 from unittest import mock
 
@@ -143,6 +144,22 @@ class CallerTests(unittest.TestCase):
             with self.subTest(key):
                 self.assertFails(self.check_mapped(self.helm(omit=key)), f"deploy-type helm needs {key}")
         self.assertFails(self.check_mapped(self.helm(**{"image-from-artifact": "false"})), "image-from-artifact: true")
+
+    SHARED = {"helm-chart-repository": "owner/charts", "helm-chart-ref": "a" * 40, "helm-values": "deploy/values.yaml"}
+
+    def test_shared_chart_inputs_must_be_set_together(self):
+        self.assertEqual(self.check_mapped(self.helm(**self.SHARED)), [])
+        for count in (1, 2):
+            for keys in combinations(self.SHARED, count):
+                for deploy_type in ("helm", "script"):
+                    with self.subTest(keys=keys, deploy_type=deploy_type):
+                        caller = self.helm(**{key: self.SHARED[key] for key in keys}, **{"deploy-type": deploy_type})
+                        self.assertFails(self.check_mapped(caller), "must be set together")
+
+    def test_shared_chart_caller_without_a_required_input_fails(self):
+        for key in ("helm-chart", "helm-release", "helm-namespace", "artifact-path", "image-context"):
+            with self.subTest(key):
+                self.assertFails(self.check_mapped(self.helm(omit=key, **self.SHARED)), f"deploy-type helm needs {key}")
 
     def check_cleanup(self, cleanup=CLEANUP):
         # HEAD still holds the old cleanup inputs before this change is committed, so read the working tree.

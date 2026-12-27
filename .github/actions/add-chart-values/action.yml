@@ -1,0 +1,51 @@
+---
+name: Add chart values
+description: Check the fetched shared chart and add the application's values file to it
+
+inputs:
+  chart:
+    description: Chart directory inside .shared-chart
+    required: true
+  ref:
+    description: Commit that .shared-chart must be at
+    required: true
+  values:
+    description: Tracked values file in the application repository
+    required: true
+  deploy-environment:
+    description: Environment; names values/<environment>.yaml
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Add application values
+      env:
+        CHART: ${{ inputs['chart'] }}
+        REF: ${{ inputs['ref'] }}
+        VALUES: ${{ inputs['values'] }}
+        ENVIRONMENT: ${{ inputs['deploy-environment'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        fail() {
+          echo "::error::$1"
+          exit 1
+        }
+        [[ "$CHART" =~ ^\.shared-chart/[A-Za-z0-9_.][A-Za-z0-9._/-]*$ && "$CHART" != *..* ]] \
+          || fail "helm-chart must be a relative path inside the shared chart repository."
+        [[ "$ENVIRONMENT" =~ ^[A-Za-z0-9._-]+$ ]] || fail "deploy-environment is empty or invalid."
+        [[ "$VALUES" =~ ^[A-Za-z0-9_.][A-Za-z0-9._/-]*$ && "$VALUES" != *..* && -f "$VALUES" && ! -L "$VALUES" ]] \
+          && git ls-files --error-unmatch -- "$VALUES" >/dev/null \
+          || fail "helm-values must be a tracked regular file inside the repository."
+        # A link could move the write outside the fetched directory.
+        links="$(find .shared-chart -type l -print -quit)"
+        [[ -z "$links" ]] || fail "The shared chart repository must not hold a symbolic link."
+        # A direct caller skips initialization, so a branch name could get here.
+        [[ "$(git -C .shared-chart rev-parse HEAD)" == "$REF" ]] || fail "The shared chart is not at helm-chart-ref."
+        [[ -f "$CHART/Chart.yaml" ]] || fail "The shared chart has no Chart.yaml at helm-chart."
+        [[ ! -e "$CHART/values" ]] || fail "The shared chart already has a file or directory named values."
+        # A chart at the repository root would otherwise include its git data.
+        rm -rf -- .shared-chart/.git
+        mkdir -- "$CHART/values"
+        cp -- "$VALUES" "$CHART/values/$ENVIRONMENT.yaml"

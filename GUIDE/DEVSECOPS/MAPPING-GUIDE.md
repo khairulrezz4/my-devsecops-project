@@ -32,6 +32,7 @@ action is for, which workflows use it, what it needs, and what it produces.
 | `.github/actions/deploy-guard/action.yml` | Composite: Deployment input validation, environment choice from the mapping, and ref guard | Job `initialization` |
 | `.github/actions/validate-deploy-type/action.yml` | Composite: `deploy-type`, repository visibility, and chart input validation | Job `initialization` |
 | `.github/actions/helm-release/action.yml` | Composite: Render and check a chart, or deploy it to minikube | `reusable-image-build.yml`, `reusable-cd-kubernetes.yml` |
+| `.github/actions/add-chart-values/action.yml` | Composite: Check the fetched shared chart and add the application's values file | `reusable-image-build.yml` |
 | `.github/actions/validate-ci-inputs/action.yml` | Composite: CI input validation | Job `initialization`, `reusable-ci.yml` |
 | `.github/actions/setup-runtime/action.yml` | Composite: Python or Node.js setup | Job `initialization`, `reusable-ci.yml`, `reusable-cleanup.yml`, `reusable-image-build.yml` |
 | `.github/actions/package-artifact/action.yml` | Composite: Archive, SHA-256, upload | `reusable-ci.yml`, `reusable-image-build.yml` |
@@ -255,7 +256,10 @@ and `deploy-allowed`.
 | `deploy-environment` | string | for deployment unless `deploy-from-mapping` | `''` | CD; must be empty when `deploy-from-mapping` is true |
 | `deploy-script` | string | for `script` deployment | `''` | CD; must be empty for `helm` |
 | `deploy-type` | string | no | `script` | Orchestrator: `script` or `helm`; `helm` needs a private repository |
-| `helm-chart` | string | for `helm` | `''` | Image and CD: tracked chart directory |
+| `helm-chart` | string | for `helm` | `''` | Image and CD: chart directory, tracked in the application or inside `helm-chart-repository` |
+| `helm-chart-repository` | string | no | `''` | Initialization and Image: public `<owner>/<name>` that holds the chart; set with the next two inputs |
+| `helm-chart-ref` | string | with `helm-chart-repository` | `''` | Initialization and Image: 40-character lowercase commit SHA |
+| `helm-values` | string | with `helm-chart-repository` | `''` | Initialization and Image: tracked values file in the application |
 | `helm-release` | string | for `helm` | `''` | Image and CD: release name |
 | `helm-namespace` | string | for `helm` | `''` | Image and CD: existing namespace |
 | `image-from-artifact` | boolean | for `helm` | `false` | Image: copy the build package to `<image-context>/package` before the build; needs `image-context` and `artifact-path` |
@@ -312,6 +316,9 @@ and `deploy-allowed`.
 | `artifact-sha256` | string | no | `''` | Output of job `ci` |
 | `package-chart` | boolean | no | `false` | Check the chart, then upload `helm-image` and `helm-chart`; the orchestrator sets it for `helm` when `deploy-allowed` is `true` |
 | `helm-chart` | string | no | `''` | Needed with `package-chart` |
+| `helm-chart-repository` | string | no | `''` | Orchestrator input of the same name |
+| `helm-chart-ref` | string | no | `''` | Needed with `helm-chart-repository` |
+| `helm-values` | string | no | `''` | Needed with `helm-chart-repository` |
 | `helm-release` | string | no | `''` | Needed with `package-chart` |
 | `helm-namespace` | string | no | `''` | Needed with `package-chart` |
 | `deploy-environment` | string | no | `''` | Needed with `package-chart`; the input, or the mapped environment |
@@ -395,9 +402,13 @@ Steps run in this order and the first failure stops the run.
 8. On every run, `validate-deploy-type` requires `deploy-type` to be `script`
    or `helm`, and `image-from-artifact: true` to have `image-context` and
    `artifact-path`. For `helm` it also requires a private repository, an empty
-   `deploy-script`, `image-from-artifact: true`, valid release and namespace
-   names, a tracked `Chart.yaml`, and, when the environment is known, a tracked
-   `values/<environment>.yaml`.
+   `deploy-script`, `image-from-artifact: true`, and valid release and namespace
+   names. A chart in the application needs a tracked `Chart.yaml` and, when the
+   environment is known, a tracked `values/<environment>.yaml`. For a shared
+   chart it checks the form of `helm-chart-repository` and `helm-chart-ref`,
+   requires `helm-values` to be a tracked regular file, and requires that
+   `.shared-chart` does not exist. For every `deploy-type`, these three inputs
+   must be set together.
 9. If `deploy-enabled` and `deploy-type` is not `helm`, requires
    `deploy-script` to be a tracked `.sh` file.
 10. Requires both files in `.github/pipeline/` with `version: 1`.
@@ -494,7 +505,7 @@ and an expiry. Do not lower the threshold.
 
 - **Runner:** GitHub-hosted
 - **Needs:** `initialization`, `ci`
-- **Takes:** source, build package, chart
+- **Takes:** source, build package, chart, or a shared chart and a values file
 - **Gives:** image name, two SHA-256 values, `image-scan-results`; for `helm`,
   `helm-image` and `helm-chart`
 - **What stops it:** a failed build, scan, package check, or chart check
@@ -516,7 +527,11 @@ too and never pushes to a registry.
    vulnerabilities at or above `image-severity-threshold`;
    `image-ignore-unfixed` works as in `reusable-container.yml`. The JSON results
    are uploaded as artifact `image-scan-results`.
-4. With `deploy-type: helm` and `deploy-allowed` `true`, it renders the chart
+4. With `deploy-type: helm` and `deploy-allowed` `true`, it prepares and checks
+   the chart. For a shared chart, it first checks out `helm-chart-repository` at
+   `helm-chart-ref` to `.shared-chart`, after the image build, so the chart
+   cannot enter the image. `add-chart-values` then copies `helm-values` to
+   `values/<environment>.yaml` in that copy. The job renders the chart
    and runs `scripts/chart_gate.py`: every image is the one just built or pinned
    with `@sha256:`. Then it uploads the scanned `image.tar` and the chart as
    `helm-image` and `helm-chart`. A failed scan or chart check stops the job
@@ -745,14 +760,28 @@ the Security tab remains the restricted view.
 
 To deploy a Helm chart to minikube (`deploy-type: helm`):
 
-1. Keep the source, the `Dockerfile`, and the chart in one private repository.
-2. The chart holds `Chart.yaml` and `values/<environment>.yaml`, takes the
+1. Keep the source and the `Dockerfile` in one private repository. Keep the
+   chart there too, or use a chart from a public repository.
+2. The chart holds `Chart.yaml`, takes the
    application image from `image.repository` and `image.tag`, and does not set
    `imagePullPolicy: Always` for it. Pin every other image with `@sha256:`.
+   A chart in the application also holds `values/<environment>.yaml`. A shared
+   chart must not have `values`, and its repository must not hold a symbolic
+   link.
 3. The `Dockerfile` copies from `package/`, not from the source tree.
 4. Set `artifact-path`, `image-context`, `image-from-artifact: true`,
    `helm-chart`, `helm-release`, and `helm-namespace`; leave `deploy-script`
-   empty. Create the namespace first.
+   empty. Create the namespace first. For a shared chart, also set these inputs:
+
+   | Input | Example |
+   | --- | --- |
+   | `helm-chart-repository` | `khairulrezz4/my-helmchart-template` |
+   | `helm-chart-ref` | `f8499de80f857db1d7d94cab90f8df2d2d15939d` |
+   | `helm-chart` | `charts/app` |
+   | `helm-values` | `deploy/values.yaml` |
+
+   Review the chart at that commit before you set or change `helm-chart-ref`.
+   Do not put secrets in the values file.
 5. An environment name may not hold `/`.
 6. Without a GitHub Code Security license, call the pipeline on pushes only
    (`dependency-review-action` fails on pull requests) and set
@@ -867,6 +896,13 @@ exist.
   guard, scans, and chart check. Only its own conditions (a non-empty
   `deploy-environment`, a private repository, and no pull request or schedule),
   the SHA-256 checks, and the environment rules still apply.
+- A shared chart must be in a public repository. A private one, a wrong name, or
+  a missing commit fails in the job `image`, not in `initialization`.
+- A shared chart uses one values file for every environment. The application's
+  security scans do not read the shared chart; only the chart check does, and it
+  checks images, not other settings.
+- GitHub can serve a commit of a fork through the original repository's name.
+  Take `helm-chart-ref` from the chart repository's own branch history.
 
 ### Container image publishing
 

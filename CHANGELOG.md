@@ -4,6 +4,18 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 27-12-2026 11:43 MYT - Deploy a Helm chart from a shared public repository
+
+- Added the optional inputs `helm-chart-repository`, `helm-chart-ref`, and
+  `helm-values`. Set all three, or none. Without them, nothing changes.
+- The job `image` fetches the chart at the pinned commit after the image scan.
+  The new action `add-chart-values` adds the application's values file.
+- The job checks and uploads that same copy. The deployment job, permissions,
+  secrets, and gates do not change.
+- `scripts/check_caller.py` reports the three inputs when they are not set
+  together.
+- Human security review is required before merge or deployment.
+
 ## 27-12-2026 10:01 MYT - Move the image and Kubernetes jobs into reusable workflows
 
 - Added `reusable-image-build.yml` and `reusable-cd-kubernetes.yml`. The jobs
