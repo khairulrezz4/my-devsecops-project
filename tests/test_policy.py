@@ -65,6 +65,36 @@ def declared_inputs(path):
     }
 
 
+def as_list(value):
+    return [value] if isinstance(value, str) else list(value)
+
+
+def runner_labels(job):
+    """Return the runs-on labels of a job, or of every job behind its ./ call."""
+    if "uses" in job:
+        called = load(ROOT / job["uses"])["jobs"].values()
+        return set().union(*(runner_labels(item) for item in called))
+    return {tuple(as_list(job["runs-on"]))}
+
+
+def guide_flow(text):
+    """Return the table rows, boxed jobs, and arrows of the guide's flow section."""
+    rows = [[re.findall(r"`([^`]+)`", cell) for cell in line.strip("|").split("|")] for line in text.splitlines() if line.startswith("| `")]
+    boxes, edges, box = [], [], None
+    for line in map(str.strip, text.partition("```mermaid\n")[2].partition("```")[0].splitlines()):
+        if match := re.fullmatch(r'subgraph \w+\["([^"]+)"\]', line):
+            box = match[1]
+        elif line == "end":
+            box = None
+        elif match := re.fullmatch(r'([\w-]+)\["[^"]*"\]', line):
+            boxes.append((match[1], box))
+        elif match := re.fullmatch(r"([\w-]+) --> ([\w-]+)", line):
+            edges.append((match[1], match[2]))
+        elif line != "flowchart TD":
+            raise ValueError(f"unexpected diagram line: {line}")
+    return sorted([*row[:3], sorted(row[3])] for row in rows), sorted(boxes), sorted(edges)
+
+
 class WorkflowPolicyTests(unittest.TestCase):
     def test_every_workflow_sets_read_only_default_permissions(self):
         for path in WORKFLOWS + BOILERPLATE_FILES:
@@ -271,6 +301,50 @@ class GuidePolicyTests(unittest.TestCase):
         ):
             with self.subTest(heading):
                 self.assertEqual(guide_inputs(heading), declared_inputs(workflow))
+
+
+class GuideFlowTests(unittest.TestCase):
+    BOXES = {("ubuntu-latest",): "GitHub-hosted runner", ("self-hosted", "minikube"): "Your VM"}
+
+    def setUp(self):
+        rows, boxes, edges = [], [], []
+        jobs = load(ORCHESTRATOR)["jobs"]
+
+        def upstream(name):
+            direct = as_list(jobs[name].get("needs", []))
+            return set(direct).union(*(upstream(item) for item in direct))
+
+        for name, job in jobs.items():
+            labels = runner_labels(job)
+            self.assertEqual(len(labels), 1, name)
+            label = labels.pop()
+            needs = sorted(as_list(job.get("needs", [])))
+            rows.append([[name], [Path(job.get("uses", ORCHESTRATOR.name)).name], list(label), needs])
+            boxes.append((name, self.BOXES[label]))
+            # The diagram omits an arrow that another direct need already implies.
+            implied = set().union(*(upstream(item) for item in needs))
+            edges += [(source, name) for source in needs if source not in implied]
+        self.expected = (sorted(rows), sorted(boxes), sorted(edges))
+
+    def test_flow_matches_workflows(self):
+        self.assertEqual(guide_flow(section("### Pipeline flow")), self.expected)
+
+    def test_wrong_flow_is_detected(self):
+        text = section("### Pipeline flow")
+        for old, new in (
+            ("`self-hosted`, `minikube` |", "`ubuntu-latest` |"),
+            ("ci --> image", "initialization --> image"),
+            ("ci --> image", "ci --> image\n    initialization --> image"),
+            ("`reusable-image-build.yml`", "`reusable-container.yml`"),
+            ('VM["Your VM"]', 'VM["GitHub-hosted runner"]'),
+            (
+                "`reusable-image-build.yml` | `ubuntu-latest` | `initialization`, `ci` |",
+                "`reusable-image-build.yml` | `ubuntu-latest` | `initialization` |",
+            ),
+        ):
+            with self.subTest(old):
+                self.assertIn(old, text)
+                self.assertNotEqual(guide_flow(text.replace(old, new, 1)), self.expected)
 
 
 class PipelineShapeTests(unittest.TestCase):

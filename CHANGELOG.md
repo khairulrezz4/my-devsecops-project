@@ -13,6 +13,9 @@ description.
   an old name must be updated.
 - The Kubernetes workflow has its own job condition for a direct caller: a
   non-empty environment, a private repository, and no pull request or schedule.
+- The mapping guide has one flow diagram and table in section 2, a summary at
+  the start of each main stage, and section 8 grouped by stage. A new test fails
+  when the section 2 flow differs from the workflows.
 - Human security review is required before merge or deployment.
 
 ## 27-12-2026 09:33 MYT - Give the pipeline executor a writing rule
