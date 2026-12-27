@@ -4,6 +4,13 @@ Every change to this repository adds an entry at the top, with the date
 (`DD-MM-YYYY`), 24-hour time in MYT (UTC+8), a title, and a bulleted
 description.
 
+## 27-12-2026 09:33 MYT - Give the pipeline executor a writing rule
+
+- `pipeline-executor` now has a rule to write docs and `CHANGELOG.md` entries in
+  short, active sentences, with one word for one meaning.
+- No check enforces this rule. No permission, tool, or gate changed.
+- Human security review is required before merge.
+
 ## 26-12-2026 20:54 MYT - Correct the callers of setup-runtime in the guide
 
 - Added `reusable-cleanup.yml` to the "Called by" column of
