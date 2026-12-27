@@ -113,7 +113,22 @@ on:
         type: string
         default: script
       helm-chart:
-        description: Tracked chart directory; required for helm
+        description: Chart directory, tracked here or inside helm-chart-repository; required for helm
+        required: false
+        type: string
+        default: ''
+      helm-chart-repository:
+        description: Public <owner>/<name> that holds the chart. Empty uses a chart in this repository. Set with helm-chart-ref and helm-values
+        required: false
+        type: string
+        default: ''
+      helm-chart-ref:
+        description: 40-character lowercase commit SHA of helm-chart-repository
+        required: false
+        type: string
+        default: ''
+      helm-values:
+        description: Tracked values file in the application repository for the shared chart
         required: false
         type: string
         default: ''
@@ -205,6 +220,9 @@ jobs:
           image-context: ${{ inputs['image-context'] }}
           image-from-artifact: ${{ inputs['image-from-artifact'] }}
           helm-chart: ${{ inputs['helm-chart'] }}
+          helm-chart-repository: ${{ inputs['helm-chart-repository'] }}
+          helm-chart-ref: ${{ inputs['helm-chart-ref'] }}
+          helm-values: ${{ inputs['helm-values'] }}
           helm-release: ${{ inputs['helm-release'] }}
           helm-namespace: ${{ inputs['helm-namespace'] }}
 
@@ -271,6 +289,9 @@ jobs:
       artifact-sha256: ${{ needs.ci.outputs['artifact-sha256'] }}
       package-chart: ${{ inputs['deploy-type'] == 'helm' && needs.initialization.outputs['deploy-allowed'] == 'true' }}
       helm-chart: ${{ inputs['helm-chart'] }}
+      helm-chart-repository: ${{ inputs['helm-chart-repository'] }}
+      helm-chart-ref: ${{ inputs['helm-chart-ref'] }}
+      helm-values: ${{ inputs['helm-values'] }}
       helm-release: ${{ inputs['helm-release'] }}
       helm-namespace: ${{ inputs['helm-namespace'] }}
       deploy-environment: ${{ inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment'] }}

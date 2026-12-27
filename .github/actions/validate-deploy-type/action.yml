@@ -22,7 +22,16 @@ inputs:
     description: 'Orchestrator input image-from-artifact: true or false'
     required: true
   helm-chart:
-    description: Tracked chart directory
+    description: Chart directory; tracked here, or inside helm-chart-repository
+    required: true
+  helm-chart-repository:
+    description: Public repository that holds the chart; empty for a chart in this repository
+    required: true
+  helm-chart-ref:
+    description: Commit SHA of helm-chart-repository
+    required: true
+  helm-values:
+    description: Tracked values file for the shared chart
     required: true
   helm-release:
     description: Helm release name
@@ -43,6 +52,9 @@ runs:
         IMAGE_CONTEXT: ${{ inputs['image-context'] }}
         IMAGE_FROM_ARTIFACT: ${{ inputs['image-from-artifact'] }}
         HELM_CHART: ${{ inputs['helm-chart'] }}
+        HELM_CHART_REPOSITORY: ${{ inputs['helm-chart-repository'] }}
+        HELM_CHART_REF: ${{ inputs['helm-chart-ref'] }}
+        HELM_VALUES: ${{ inputs['helm-values'] }}
         HELM_RELEASE: ${{ inputs['helm-release'] }}
         HELM_NAMESPACE: ${{ inputs['helm-namespace'] }}
         PRIVATE: ${{ github.event.repository.private }}
@@ -56,6 +68,9 @@ runs:
         tracked() {
           [[ ! -L "$1" ]] && git ls-files --error-unmatch -- "$1" >/dev/null
         }
+        shared="${HELM_CHART_REPOSITORY:+1}${HELM_CHART_REF:+1}${HELM_VALUES:+1}"
+        [[ -z "$shared" || "$shared" == 111 ]] \
+          || fail "helm-chart-repository, helm-chart-ref, and helm-values must be set together."
         case "$IMAGE_FROM_ARTIFACT" in
           true) [[ -n "$IMAGE_CONTEXT" && -n "$ARTIFACT_PATH" ]] || fail "image-from-artifact requires image-context and artifact-path." ;;
           false) ;;
@@ -76,10 +91,21 @@ runs:
           || fail "helm-namespace must be lowercase letters, digits, or '-', at most 63 characters."
         [[ "$HELM_CHART" =~ ^[A-Za-z0-9_.][A-Za-z0-9._/-]*$ && "$HELM_CHART" != *..* ]] \
           || fail "helm-chart must be a relative path inside the repository."
-        tracked "$HELM_CHART/Chart.yaml" || fail "helm-chart must contain a tracked regular Chart.yaml."
+        if [[ -n "$shared" ]]; then
+          [[ "$HELM_CHART_REPOSITORY" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ && ! "$HELM_CHART_REPOSITORY" =~ /\.\.?$ ]] \
+            || fail "helm-chart-repository must be <owner>/<name>."
+          [[ "$HELM_CHART_REF" =~ ^[0-9a-f]{40}$ ]] || fail "helm-chart-ref must be a 40-character lowercase commit SHA."
+          [[ "$HELM_VALUES" =~ ^[A-Za-z0-9_.][A-Za-z0-9._/-]*$ && "$HELM_VALUES" != *..* ]] \
+            || fail "helm-values must be a relative path inside the repository."
+          [[ -f "$HELM_VALUES" ]] && tracked "$HELM_VALUES" || fail "helm-values must be a tracked regular file."
+          [[ ! -e .shared-chart && ! -L .shared-chart ]] \
+            || fail ".shared-chart must not exist in the repository; the shared chart is fetched there."
+        else
+          tracked "$HELM_CHART/Chart.yaml" || fail "helm-chart must contain a tracked regular Chart.yaml."
+        fi
         if [[ -n "$DEPLOY_ENVIRONMENT" ]]; then
           [[ "$DEPLOY_ENVIRONMENT" =~ ^[A-Za-z0-9._-]+$ ]] \
             || fail "A helm deployment environment may hold only letters, digits, '.', '_', or '-'."
-          tracked "$HELM_CHART/values/$DEPLOY_ENVIRONMENT.yaml" \
+          [[ -n "$shared" ]] || tracked "$HELM_CHART/values/$DEPLOY_ENVIRONMENT.yaml" \
             || fail "helm-chart must contain a tracked regular values/$DEPLOY_ENVIRONMENT.yaml."
         fi

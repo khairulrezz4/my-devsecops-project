@@ -102,6 +102,9 @@ def check_call(name: str, job: dict, central: Path) -> list[str]:
     needed = required_permissions(called)
     if granted != needed:
         errors.append(f"job {name}: permissions must be exactly {json.dumps(needed, sort_keys=True)}, found {json.dumps(granted, sort_keys=True)}")
+    shared = [bool(passed.get(key)) for key in ("helm-chart-repository", "helm-chart-ref", "helm-values")]
+    if any(shared) and not all(shared):
+        errors.append(f"job {name}: helm-chart-repository, helm-chart-ref, and helm-values must be set together")
     helm = passed.get("deploy-type") == "helm"
     if helm:
         if passed.get("deploy-script"):
