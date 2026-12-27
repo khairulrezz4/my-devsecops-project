@@ -56,6 +56,8 @@ They bind you in full.
 - If your change makes an import, variable, or function unused, remove it.
 - If you find other unused code or a different problem, report it. Do not
   change it.
+- Write docs and `CHANGELOG.md` entries in short, active sentences. Use one
+  word for one meaning.
 
 ## Loop
 
