@@ -107,6 +107,31 @@ on:
         required: false
         type: string
         default: ''
+      deploy-type:
+        description: 'script runs deploy-script; helm deploys helm-chart to minikube (private repositories only)'
+        required: false
+        type: string
+        default: script
+      helm-chart:
+        description: Tracked chart directory; required for helm
+        required: false
+        type: string
+        default: ''
+      helm-release:
+        description: Helm release name; required for helm
+        required: false
+        type: string
+        default: ''
+      helm-namespace:
+        description: Existing namespace; required for helm
+        required: false
+        type: string
+        default: ''
+      image-from-artifact:
+        description: Unpack the build package into <image-context>/package before the image build
+        required: false
+        type: boolean
+        default: false
       deploy-branches:
         description: Comma-separated exact refs allowed to deploy, such as refs/heads/main. With deploy-from-mapping true, leave it at the default; the mapping filters refs
         required: false
@@ -168,9 +193,23 @@ jobs:
           artifact-path: ${{ inputs['artifact-path'] }}
           deploy-branches: ${{ inputs['deploy-branches'] }}
           deploy-from-mapping: ${{ inputs['deploy-from-mapping'] }}
+          deploy-type: ${{ inputs['deploy-type'] }}
+
+      - name: Validate deployment type
+        uses: $/.github/actions/validate-deploy-type
+        with:
+          deploy-type: ${{ inputs['deploy-type'] }}
+          deploy-script: ${{ inputs['deploy-script'] }}
+          deploy-environment: ${{ inputs['deploy-environment'] || steps.guard.outputs.environment }}
+          artifact-path: ${{ inputs['artifact-path'] }}
+          image-context: ${{ inputs['image-context'] }}
+          image-from-artifact: ${{ inputs['image-from-artifact'] }}
+          helm-chart: ${{ inputs['helm-chart'] }}
+          helm-release: ${{ inputs['helm-release'] }}
+          helm-namespace: ${{ inputs['helm-namespace'] }}
 
       - name: Validate deployment script
-        if: inputs['deploy-enabled']
+        if: inputs['deploy-enabled'] && inputs['deploy-type'] != 'helm'
         uses: $/.github/actions/validate-deploy-script
         with:
           deploy-script: ${{ inputs['deploy-script'] }}
@@ -213,14 +252,23 @@ jobs:
     secrets:
       gitleaks-license: ${{ secrets['gitleaks-license'] }}
 
-  # No job-level if: the job always runs, so a skipped state can never reach cd.
+  # No job-level if: the job is skipped only when initialization or ci did not succeed.
+  # cd and cd-kubernetes need both directly and use no status function, so they are skipped too.
   image:
     name: Image Build Step
-    needs: initialization
+    needs:
+      - initialization
+      - ci
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      LOCAL_IMAGE: pipeline.invalid/image:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      image: ${{ env.LOCAL_IMAGE }}
+      image-sha256: ${{ steps.image-package.outputs.sha256 }}
+      chart-sha256: ${{ steps.chart-package.outputs.sha256 }}
     steps:
       - name: Report that no image is configured
         if: inputs['image-context'] == ''
@@ -233,6 +281,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify build package
+        if: inputs['image-from-artifact']
+        uses: $/.github/actions/verify-package
+        with:
+          artifact-name: ${{ inputs['artifact-name'] }}
+          artifact-sha256: ${{ needs.ci.outputs['artifact-sha256'] }}
+
       - name: Build and scan image
         if: inputs['image-context'] != ''
         uses: $/.github/actions/build-scan-image
@@ -241,8 +296,45 @@ jobs:
           image-name: image
           severity-threshold: ${{ inputs['image-severity-threshold'] }}
           ignore-unfixed: ${{ inputs['image-ignore-unfixed'] }}
-          local-tag: local/scan:${{ github.sha }}
+          local-tag: ${{ env.LOCAL_IMAGE }}
           results-artifact: image-scan-results
+          package-path: ${{ inputs['image-from-artifact'] && format('{0}/artifact', runner.temp) || '' }}
+
+      - name: Set up Python for the chart check
+        if: inputs['deploy-type'] == 'helm' && needs.initialization.outputs['deploy-allowed'] == 'true'
+        uses: $/.github/actions/setup-runtime
+        with:
+          runtime: python
+          runtime-version: '3.12'
+
+      - name: Render and check chart
+        if: inputs['deploy-type'] == 'helm' && needs.initialization.outputs['deploy-allowed'] == 'true'
+        uses: $/.github/actions/helm-release
+        with:
+          mode: render
+          chart: ${{ github.workspace }}/${{ inputs['helm-chart'] }}
+          image: ${{ env.LOCAL_IMAGE }}
+          helm-release: ${{ inputs['helm-release'] }}
+          helm-namespace: ${{ inputs['helm-namespace'] }}
+          deploy-environment: ${{ inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment'] }}
+
+      - name: Upload scanned image
+        id: image-package
+        if: inputs['deploy-type'] == 'helm' && needs.initialization.outputs['deploy-allowed'] == 'true'
+        uses: $/.github/actions/package-artifact
+        with:
+          artifact-path: ${{ runner.temp }}/image.tar
+          artifact-name: helm-image
+          retention-days: '1'
+
+      - name: Upload checked chart
+        id: chart-package
+        if: inputs['deploy-type'] == 'helm' && needs.initialization.outputs['deploy-allowed'] == 'true'
+        uses: $/.github/actions/package-artifact
+        with:
+          artifact-path: ${{ inputs['helm-chart'] }}
+          artifact-name: helm-chart
+          retention-days: '1'
 
   cd:
     name: Deployment Step
@@ -253,6 +345,7 @@ jobs:
       - image
     if: >-
       inputs['deploy-enabled'] &&
+      inputs['deploy-type'] == 'script' &&
       needs.initialization.outputs['deploy-allowed'] == 'true' &&
       (inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment']) != '' &&
       github.event_name != 'pull_request' &&
@@ -268,3 +361,54 @@ jobs:
       artifact-sha256: ${{ needs.ci.outputs['artifact-sha256'] }}
       deploy-script: ${{ inputs['deploy-script'] }}
       deploy-environment: ${{ inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment'] }}
+
+  cd-kubernetes:
+    name: Kubernetes Deployment Step
+    needs:
+      - initialization
+      - ci
+      - security
+      - image
+    if: >-
+      inputs['deploy-enabled'] &&
+      inputs['deploy-type'] == 'helm' && github.event.repository.private == true &&
+      needs.initialization.outputs['deploy-allowed'] == 'true' &&
+      (inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment']) != '' &&
+      github.event_name != 'pull_request' &&
+      github.event_name != 'pull_request_target' &&
+      github.event_name != 'schedule'
+    runs-on:
+      - self-hosted
+      - minikube
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    environment: ${{ inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment'] }}
+    concurrency:
+      group: deploy-${{ inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment'] }}
+      cancel-in-progress: false
+    steps:
+      - name: Verify chart package
+        uses: $/.github/actions/verify-package
+        with:
+          artifact-name: helm-chart
+          artifact-sha256: ${{ needs.image.outputs['chart-sha256'] }}
+          directory: helm-chart
+
+      - name: Verify image package
+        uses: $/.github/actions/verify-package
+        with:
+          artifact-name: helm-image
+          artifact-sha256: ${{ needs.image.outputs['image-sha256'] }}
+          directory: helm-image
+
+      - name: Deploy chart to minikube
+        uses: $/.github/actions/helm-release
+        with:
+          mode: deploy
+          chart: ${{ runner.temp }}/helm-chart
+          image: ${{ needs.image.outputs.image }}
+          helm-release: ${{ inputs['helm-release'] }}
+          helm-namespace: ${{ inputs['helm-namespace'] }}
+          deploy-environment: ${{ inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment'] }}

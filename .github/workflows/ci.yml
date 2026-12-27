@@ -78,6 +78,7 @@ jobs:
       artifact-name: python-poc
       codeql-languages: python
       image-context: POC/python
+      image-from-artifact: true
 
   gate:
     name: Pipeline Gate

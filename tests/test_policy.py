@@ -137,6 +137,8 @@ class GateDefaultTests(unittest.TestCase):
             "deploy-enabled": False,
             "deploy-from-mapping": False,
             "deploy-branches": "refs/heads/main",
+            "deploy-type": "script",
+            "image-from-artifact": False,
         },
         ".github/workflows/reusable-security.yml": {
             "codeql-severity-threshold": "7.0",
@@ -306,13 +308,63 @@ class PipelineShapeTests(unittest.TestCase):
         condition = " ".join(jobs["cd"]["if"].split())
         self.assertEqual(
             condition,
-            "inputs['deploy-enabled'] && needs.initialization.outputs['deploy-allowed'] == 'true' && "
+            "inputs['deploy-enabled'] && inputs['deploy-type'] == 'script' && "
+            "needs.initialization.outputs['deploy-allowed'] == 'true' && "
             "(inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment']) != '' && "
             "github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && "
             "github.event_name != 'schedule'",
         )
         for word in ("always()", "failure()", "cancelled()"):
             self.assertNotIn(word, condition)
+        self.assertEqual(image["needs"], ["initialization", "ci"])
+
+    def test_kubernetes_job_is_tightly_guarded(self):
+        jobs = load(ORCHESTRATOR)["jobs"]
+        job = jobs["cd-kubernetes"]
+        condition = " ".join(job["if"].split())
+        self.assertEqual(
+            condition,
+            "inputs['deploy-enabled'] && inputs['deploy-type'] == 'helm' && github.event.repository.private == true && "
+            "needs.initialization.outputs['deploy-allowed'] == 'true' && "
+            "(inputs['deploy-environment'] || needs.initialization.outputs['deploy-environment']) != '' && "
+            "github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && "
+            "github.event_name != 'schedule'",
+        )
+        # Apart from the type and private tests, both deploy jobs have the same condition.
+        self.assertEqual(
+            condition.replace("inputs['deploy-type'] == 'helm' && github.event.repository.private == true", "inputs['deploy-type'] == 'script'"),
+            " ".join(jobs["cd"]["if"].split()),
+        )
+        for word in ("success()", "always()", "failure()", "cancelled()"):
+            self.assertNotIn(word, condition)
+        self.assertEqual(job["needs"], jobs["cd"]["needs"])
+        self.assertEqual(job["runs-on"], ["self-hosted", "minikube"])
+        self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
+        self.assertFalse(job["concurrency"]["cancel-in-progress"])
+        self.assertFalse(any("checkout" in step["uses"] for step in job["steps"]))
+        for path in WORKFLOWS + BOILERPLATE_FILES:
+            for name, other in load(path)["jobs"].items():
+                if (path, name) != (ORCHESTRATOR, "cd-kubernetes"):
+                    with self.subTest(f"{path.name}:{name}"):
+                        self.assertNotIn("self-hosted", str(other.get("runs-on", "")))
+
+    def test_chart_is_checked_after_the_scan_and_before_any_upload(self):
+        names = [step["name"] for step in load(ORCHESTRATOR)["jobs"]["image"]["steps"]]
+        order = ["Build and scan image", "Render and check chart", "Upload scanned image", "Upload checked chart"]
+        self.assertEqual([name for name in names if name in order], order)
+
+    def test_private_repositories_keep_the_dependency_gate(self):
+        steps_by_name = {step["name"]: step for step in load(ROOT / ".github/actions/dependency-scan/action.yml")["runs"]["steps"]}
+        base = "steps.osv.outputs.scanned == 'true' && env.IS_PULL_REQUEST != 'true' && "
+        self.assertEqual(steps_by_name["Upload OSV results to code scanning"]["if"], base + "!github.event.repository.private")
+        self.assertEqual(steps_by_name["Store OSV results of a private repository"]["if"], base + "github.event.repository.private")
+        gate = steps_by_name["Enforce dependency severity gate"]
+        self.assertEqual(gate["if"], "steps.osv.outputs.scanned == 'true'")
+        self.assertIn("scripts/dependency_gate.py", gate["run"])
+
+    def test_deployment_type_is_always_validated(self):
+        steps_by_name = {step["name"]: step for step in load(ORCHESTRATOR)["jobs"]["initialization"]["steps"]}
+        self.assertNotIn("if", steps_by_name["Validate deployment type"])
 
     def test_environment_comes_from_input_or_mapping_and_tags_fetch_history(self):
         jobs = load(ORCHESTRATOR)["jobs"]

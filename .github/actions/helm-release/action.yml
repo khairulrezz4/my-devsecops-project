@@ -1,0 +1,78 @@
+---
+name: Helm release
+description: Render and check a chart, or deploy it to minikube
+
+inputs:
+  mode:
+    description: render or deploy
+    required: true
+  chart:
+    description: Path of the chart directory
+    required: true
+  image:
+    description: Image built by this run
+    required: true
+  helm-release:
+    description: Release name
+    required: true
+  helm-namespace:
+    description: Existing namespace
+    required: true
+  deploy-environment:
+    description: Environment; selects values/<environment>.yaml
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install Helm
+      env:
+        HELM_VERSION: 4.3.3
+        HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+      shell: bash
+      run: |
+        set -euo pipefail
+        bin="$RUNNER_TEMP/helm"
+        mkdir -p "$bin"
+        curl -fsSL --retry 3 -o "$bin/helm.tar.gz" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+        echo "${HELM_SHA256}  $bin/helm.tar.gz" | sha256sum -c -
+        tar -xzf "$bin/helm.tar.gz" -C "$bin" --strip-components=1 linux-amd64/helm
+
+    - name: Install YAML parser
+      if: inputs['mode'] == 'render'
+      shell: bash
+      run: python -I -m pip install --require-hashes --only-binary ':all:' -r "$GITHUB_ACTION_PATH/../validate-pipeline/requirements.txt"
+
+    - name: Render or deploy chart
+      env:
+        MODE: ${{ inputs['mode'] }}
+        CHART: ${{ inputs['chart'] }}
+        IMAGE: ${{ inputs['image'] }}
+        RELEASE: ${{ inputs['helm-release'] }}
+        NAMESPACE: ${{ inputs['helm-namespace'] }}
+        ENVIRONMENT: ${{ inputs['deploy-environment'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        fail() {
+          echo "::error::$1"
+          exit 1
+        }
+        [[ "$MODE" == render || "$MODE" == deploy ]] || fail "mode must be render or deploy."
+        name='^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+        [[ "$RELEASE" =~ $name && ${#RELEASE} -le 53 ]] || fail "helm-release is invalid."
+        [[ "$NAMESPACE" =~ $name && ${#NAMESPACE} -le 63 ]] || fail "helm-namespace is invalid."
+        [[ "$ENVIRONMENT" =~ ^[A-Za-z0-9._-]+$ ]] || fail "deploy-environment is empty or invalid."
+        [[ "$IMAGE" =~ ^pipeline\.invalid/image:[0-9a-f]{40}-[0-9]+-[0-9]+$ ]] || fail "image is not the one this pipeline builds."
+        helm="$RUNNER_TEMP/helm/helm"
+        args=("$RELEASE" "$CHART" --namespace "$NAMESPACE" --values "$CHART/values/$ENVIRONMENT.yaml"
+          --set-string "image.repository=${IMAGE%:*}" --set-string "image.tag=${IMAGE##*:}")
+        if [[ "$MODE" == render ]]; then
+          "$helm" template "${args[@]}" --include-crds > "$RUNNER_TEMP/manifests.yaml"
+          python -I "$GITHUB_ACTION_PATH/../../../scripts/chart_gate.py" "$CHART" "$RUNNER_TEMP/manifests.yaml" --image "$IMAGE"
+        else
+          minikube --profile minikube image load "$RUNNER_TEMP/helm-image/image.tar"
+          # Release notes can hold chart values, so only stderr is shown.
+          "$helm" upgrade --install "${args[@]}" --kube-context minikube --reset-values \
+            --rollback-on-failure --wait --timeout 5m > /dev/null
+        fi

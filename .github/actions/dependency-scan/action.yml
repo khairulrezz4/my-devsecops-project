@@ -69,11 +69,20 @@ runs:
           --gh-annotations=false --fail-on-vuln=false
 
     - name: Upload OSV results to code scanning
-      if: steps.osv.outputs.scanned == 'true' && env.IS_PULL_REQUEST != 'true'
+      if: steps.osv.outputs.scanned == 'true' && env.IS_PULL_REQUEST != 'true' && !github.event.repository.private
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: ${{ runner.temp }}/osv/results.sarif
         category: osv-scanner
+
+    - name: Store OSV results of a private repository
+      if: steps.osv.outputs.scanned == 'true' && env.IS_PULL_REQUEST != 'true' && github.event.repository.private
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: dependency-scan-results
+        path: ${{ runner.temp }}/osv/results.json
+        if-no-files-found: error
+        retention-days: 1
 
     - name: Enforce dependency severity gate
       if: steps.osv.outputs.scanned == 'true'

@@ -102,11 +102,21 @@ def check_call(name: str, job: dict, central: Path) -> list[str]:
     needed = required_permissions(called)
     if granted != needed:
         errors.append(f"job {name}: permissions must be exactly {json.dumps(needed, sort_keys=True)}, found {json.dumps(granted, sort_keys=True)}")
+    helm = passed.get("deploy-type") == "helm"
+    if helm:
+        if passed.get("deploy-script"):
+            errors.append(f"job {name}: deploy-type helm needs an empty deploy-script")
+        required = ("helm-chart", "helm-release", "helm-namespace", "artifact-path", "image-context")
+        errors += [f"job {name}: deploy-type helm needs {key}" for key in required if not passed.get(key)]
+        if passed.get("image-from-artifact") is not True:
+            errors.append(f"job {name}: deploy-type helm needs image-from-artifact: true")
     if passed.get("deploy-enabled") is True and passed.get("deploy-from-mapping") is True:
-        if passed.get("deploy-environment") or not passed.get("deploy-script"):
-            errors.append(f"job {name}: deploy-from-mapping needs deploy-script and an empty deploy-environment")
-    elif passed.get("deploy-enabled") is True and not (passed.get("deploy-environment") and passed.get("deploy-script")):
-        errors.append(f"job {name}: deploy-enabled needs deploy-environment and deploy-script")
+        if passed.get("deploy-environment") or not (helm or passed.get("deploy-script")):
+            needs = "" if helm else "deploy-script and "
+            errors.append(f"job {name}: deploy-from-mapping needs {needs}an empty deploy-environment")
+    elif passed.get("deploy-enabled") is True and not (passed.get("deploy-environment") and (helm or passed.get("deploy-script"))):
+        needs = "" if helm else " and deploy-script"
+        errors.append(f"job {name}: deploy-enabled needs deploy-environment{needs}")
     return errors
 
 

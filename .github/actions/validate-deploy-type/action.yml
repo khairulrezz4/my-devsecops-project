@@ -1,0 +1,85 @@
+---
+name: Validate deployment type
+description: Check deploy-type and, for helm, the repository visibility and the chart inputs
+
+inputs:
+  deploy-type:
+    description: script or helm
+    required: true
+  deploy-script:
+    description: Orchestrator input deploy-script; empty for helm
+    required: true
+  deploy-environment:
+    description: Chosen environment; empty when this run does not know one
+    required: true
+  artifact-path:
+    description: Orchestrator input artifact-path
+    required: true
+  image-context:
+    description: Orchestrator input image-context
+    required: true
+  image-from-artifact:
+    description: 'Orchestrator input image-from-artifact: true or false'
+    required: true
+  helm-chart:
+    description: Tracked chart directory
+    required: true
+  helm-release:
+    description: Helm release name
+    required: true
+  helm-namespace:
+    description: Existing namespace
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Validate deployment type inputs
+      env:
+        DEPLOY_TYPE: ${{ inputs['deploy-type'] }}
+        DEPLOY_SCRIPT: ${{ inputs['deploy-script'] }}
+        DEPLOY_ENVIRONMENT: ${{ inputs['deploy-environment'] }}
+        ARTIFACT_PATH: ${{ inputs['artifact-path'] }}
+        IMAGE_CONTEXT: ${{ inputs['image-context'] }}
+        IMAGE_FROM_ARTIFACT: ${{ inputs['image-from-artifact'] }}
+        HELM_CHART: ${{ inputs['helm-chart'] }}
+        HELM_RELEASE: ${{ inputs['helm-release'] }}
+        HELM_NAMESPACE: ${{ inputs['helm-namespace'] }}
+        PRIVATE: ${{ github.event.repository.private }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        fail() {
+          echo "::error::$1"
+          exit 1
+        }
+        tracked() {
+          [[ ! -L "$1" ]] && git ls-files --error-unmatch -- "$1" >/dev/null
+        }
+        case "$IMAGE_FROM_ARTIFACT" in
+          true) [[ -n "$IMAGE_CONTEXT" && -n "$ARTIFACT_PATH" ]] || fail "image-from-artifact requires image-context and artifact-path." ;;
+          false) ;;
+          *) fail "image-from-artifact must be true or false." ;;
+        esac
+        case "$DEPLOY_TYPE" in
+          script) exit 0 ;;
+          helm) ;;
+          *) fail "deploy-type must be script or helm." ;;
+        esac
+        [[ "$PRIVATE" == true ]] || fail "deploy-type helm requires a private repository."
+        [[ -z "$DEPLOY_SCRIPT" && "$IMAGE_FROM_ARTIFACT" == true ]] \
+          || fail "deploy-type helm requires an empty deploy-script and image-from-artifact true."
+        name='^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+        [[ "$HELM_RELEASE" =~ $name && ${#HELM_RELEASE} -le 53 ]] \
+          || fail "helm-release must be lowercase letters, digits, or '-', at most 53 characters."
+        [[ "$HELM_NAMESPACE" =~ $name && ${#HELM_NAMESPACE} -le 63 ]] \
+          || fail "helm-namespace must be lowercase letters, digits, or '-', at most 63 characters."
+        [[ "$HELM_CHART" =~ ^[A-Za-z0-9_.][A-Za-z0-9._/-]*$ && "$HELM_CHART" != *..* ]] \
+          || fail "helm-chart must be a relative path inside the repository."
+        tracked "$HELM_CHART/Chart.yaml" || fail "helm-chart must contain a tracked regular Chart.yaml."
+        if [[ -n "$DEPLOY_ENVIRONMENT" ]]; then
+          [[ "$DEPLOY_ENVIRONMENT" =~ ^[A-Za-z0-9._-]+$ ]] \
+            || fail "A helm deployment environment may hold only letters, digits, '.', '_', or '-'."
+          tracked "$HELM_CHART/values/$DEPLOY_ENVIRONMENT.yaml" \
+            || fail "helm-chart must contain a tracked regular values/$DEPLOY_ENVIRONMENT.yaml."
+        fi
